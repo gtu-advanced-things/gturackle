@@ -138,10 +138,11 @@ Native clients can run scalar statements, describe and re-execute supported unbo
 | Surface | Implemented subset |
 | --- | --- |
 | Transport | Oracle Net/TTC with password authentication, one service and multiple persisted accounts, ping, statement execution, result metadata, paged fetches, scalar binds, and basic Thin array DML. |
-| Queries | `SELECT`, joins, nonrecursive CTEs, grouping, set operators, `ROW_NUMBER`, and Oracle null ordering. Includes nested `OFFSET … ROWS` and `FETCH … ROWS ONLY`, `FETCH PERCENT` with offsets, `FETCH WITH TIES` on projected sort keys, simple `ROWNUM`, and `CONNECT BY LEVEL` from `DUAL`. |
-| Schema and writes | `CREATE TABLE`, `CREATE [OR REPLACE] VIEW`, `CREATE [UNIQUE] INDEX`, `ALTER TABLE ADD/DROP/RENAME` for covered forms, `DROP`, `TRUNCATE TABLE`, `INSERT`, `UPDATE`, `DELETE`, local-table `MERGE`, `INSERT ALL`, `INSERT FIRST`, and column defaults. |
+| Queries | `SELECT`, ANSI joins, common legacy outer joins with `(+)`, nonrecursive CTEs, grouping, set operators, `ROW_NUMBER`, and Oracle null ordering. Includes `FETCH PERCENT` with offsets, `FETCH WITH TIES` on projected and unprojected sort keys in ordinary queries, direct-source wildcards, `ROWNUM` conjunctions, and `CONNECT BY LEVEL` from `DUAL`. |
+| Schema and writes | `CREATE TABLE`, `CREATE [OR REPLACE] VIEW`, `CREATE [UNIQUE] INDEX`, `ALTER TABLE ADD/DROP/RENAME` for covered forms, `DROP`, `TRUNCATE TABLE`, `INSERT`, `UPDATE`, `DELETE`, local-table `MERGE`, `INSERT ALL`, `INSERT FIRST`, and column defaults. Tables, views, and indexes can coexist with names that differ only by case. |
 | Types | `NUMBER`, `VARCHAR2`, `CHAR`, `DATE`, `RAW`, `CLOB`, `NCLOB`, and `BLOB`. Character columns support `BYTE` and `CHAR` length declarations and fixed-width padding. |
 | Transactions | `COMMIT`, `ROLLBACK`, `SAVEPOINT`, rollback to a savepoint, client autocommit, implicit commits around supported DDL, `SET TRANSACTION`, and the single-session `SELECT FOR UPDATE` behavior. |
+| Instance administration | `ALTER SYSTEM SET/RESET OPEN_CURSORS` with `MEMORY`, `SPFILE`, and `BOTH` scopes, restricted-session login control, and `CHECKPOINT [LOCAL\|GLOBAL]`. Selected columns are available in `V$PARAMETER`, `V$SYSTEM_PARAMETER`, and `V$INSTANCE`. |
 | System views | `DUAL`, `V$VERSION`, `ALL_USERS`, `USER_TABLES`, `ALL_TABLES`, `USER_TAB_COLUMNS`, `ALL_TAB_COLUMNS`, `USER_OBJECTS`, `ALL_OBJECTS`, `USER_VIEWS`, `USER_INDEXES`, `USER_IND_COLUMNS`, `NLS_SESSION_PARAMETERS`, and selected `USER_*`, `ALL_*`, `DBA_*` and `SESSION_*` security and object views. Dictionary rows follow schema ownership and the current session’s privileges. |
 | Expressions | Oracle precedence for arithmetic and `||`, null-aware concatenation, selected implicit comparisons, `NVL`, `NVL2`, `DECODE`, date arithmetic, `ADD_MONTHS`, `LAST_DAY`, `MONTHS_BETWEEN`, limited date and number formats, and common string and numeric functions. |
 | PL/SQL | Anonymous blocks and standalone procedures and functions, scalar declarations, named and default parameters, nested blocks, IF and loops, exceptions, SQL cursor attributes, static DML, `SELECT INTO`, and transaction control. Local PL/SQL variables can receive `OUT` and `IN OUT` values. |
@@ -151,11 +152,15 @@ This is an Oracle 21c compatibility subset. The negotiated version is 21.3.0.0.0
 
 The server buffers query results with a per-query limit of 100,000 rows and 16 MiB of value data. The Thin listener limits a request to 1 MiB and supports up to 1,000 array DML iterations per call.
 
+`OPEN_CURSORS` starts at 300, matching the Oracle XE test instance. Persistent scope writes the setting to the database file. When issued during a transaction, the setting is written to disk when the transaction ends, including after a rollback.
+
 ## Tests
 
 ```sh
 npm test
 ```
+
+Run just the 33 classroom error cases with `npm run test:student-sql`. The suite checks the Oracle error numbers and verifies that failed statements leave the sample rows intact. The same cases also run through the Python Thin driver in the Oracle comparison suite.
 
 To include the real-client test, create an isolated Python environment and supply its interpreter. The integration test was verified with `python-oracledb` 3.4.2 and 26.1.0.
 

@@ -84,6 +84,7 @@
     <section class="parity" aria-labelledby="feature-parity">
       <h2 id="feature-parity">Feature parity with Oracle Database 21c</h2>
       <p><strong>Checked</strong> means the project verified the behavior as described. <strong>Unchecked</strong> marks gaps, partial coverage, or behavior awaiting verification. Live database comparisons used Oracle Database 21.3 Express Edition.</p>
+      <p>The SQL comparison covers 301 cases, including 33 common student mistakes. Run the classroom error suite locally with <code>npm run test:student-sql</code>.</p>
       <p><a href="https://github.com/gtu-advanced-things/gturackle/blob/main/PARITY.md">Read the project’s test methods and results</a> · <a href="https://docs.oracle.com/en/database/oracle/oracle-database/21/dblic/Licensing-Information.html">Compare Oracle 21c editions and options</a></p>
       <div class="table-wrap">
         <table aria-labelledby="feature-parity">
@@ -116,7 +117,11 @@
               <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
             </tr>
             <tr>
-              <th scope="row">Physical objects whose names differ only by case</th>
+              <th scope="row">Tables, views, and indexes whose names differ only by case</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Columns whose names differ only by case within the same relation, and full Oracle object namespaces</th>
               <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
             </tr>
           </tbody>
@@ -139,7 +144,11 @@
               <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
-              <th scope="row">Legacy outer joins with <code>(+)</code></th>
+              <th scope="row">Two-source legacy outer joins with <code>(+)</code>, marked filters, and selected joins with multiple dependencies</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Legacy outer joins with arbitrary source orders and full predicate semantics</th>
               <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
             </tr>
             <tr>
@@ -166,19 +175,19 @@
               <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
-              <th scope="row"><code>FETCH WITH TIES</code> on projected sort keys</th>
+              <th scope="row"><code>FETCH WITH TIES</code> with projected and unprojected sort keys in ordinary queries, and single-source wildcards</th>
               <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
-              <th scope="row">Simple <code>ROWNUM</code> predicates and <code>CONNECT BY LEVEL &lt;[=] n</code> over <code>DUAL</code></th>
+              <th scope="row"><code>ROWNUM</code> comparisons with ordinary filters and multiple bounds, and <code>CONNECT BY LEVEL &lt;[=] n</code> over <code>DUAL</code></th>
               <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
-              <th scope="row"><code>FETCH WITH TIES</code> with wildcard projections or unprojected sort keys</th>
+              <th scope="row"><code>FETCH WITH TIES</code> with wildcards over joins, inline views, or set operations, and hidden sort keys with <code>DISTINCT</code> or set operations</th>
               <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
             </tr>
             <tr>
-              <th scope="row">General <code>ROWNUM</code> predicates and parent-child hierarchy traversal</th>
+              <th scope="row">Complex <code>ROWNUM</code> predicates, aggregation and deduplication with <code>ROWNUM</code>, and parent-child hierarchy traversal</th>
               <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
             </tr>
           </tbody>
@@ -567,6 +576,10 @@
           <tbody>
             <tr class="group"><th scope="rowgroup" colspan="2">Errors and PL/SQL</th></tr>
             <tr>
+              <th scope="row">33 student error cases covering syntax, quoting, type conversion, constraints, permissions, and failed-statement data integrity</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
               <th scope="row">Anonymous and nested blocks, standalone procedures and functions, and scalar variables</th>
               <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
@@ -625,11 +638,19 @@
           <tbody>
             <tr class="group"><th scope="rowgroup" colspan="2">Database administration and Enterprise Edition options</th></tr>
             <tr>
+              <th scope="row"><code>ALTER SYSTEM SET/RESET OPEN_CURSORS</code> with runtime and persistent scopes, and selected parameter views</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Restricted-session logons, <code>V$INSTANCE.LOGINS</code>, and <code>ALTER SYSTEM CHECKPOINT</code> without committing DML</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
               <th scope="row">Multitenant container and pluggable databases, including <code>ALTER SESSION SET CONTAINER</code></th>
               <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
             </tr>
             <tr>
-              <th scope="row">Instance startup and shutdown, <code>ALTER SYSTEM</code>, and server parameter files</th>
+              <th scope="row">Instance startup and shutdown, other <code>ALTER SYSTEM</code> operations, and separate server parameter files</th>
               <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
             </tr>
             <tr>

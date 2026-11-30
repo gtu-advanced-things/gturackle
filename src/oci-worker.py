@@ -142,6 +142,9 @@ class Backend:
 
     parse = describe
 
+    def open_cursor_limit(self):
+        return call("open_cursor_limit")
+
     def execute_many(self, sql, rows):
         return call("batch", sql=sql, rows=[[encode(value) for value in row] for row in rows])
 

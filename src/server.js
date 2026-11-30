@@ -17,7 +17,7 @@ const CALL = Object.freeze({
   SET_SCHEMA: 152
 });
 const EXEC = Object.freeze({ EXECUTE: 0x20, FETCH: 0x40, COMMIT: 0x100, PLSQL_BIND: 0x400, BATCH_ERRORS: 0x80000 });
-const MAX_CURSORS = 300;
+const MAX_CURSOR_ID = 65535;
 const MAX_FETCH = 1000;
 const MAX_CACHED_ROWS = 200_000;
 const CONTINUATION_TIMEOUT = 2_000;
@@ -383,7 +383,7 @@ class Peer {
       if (op === CALL.CLOSE_CURSORS) {
         reader.byte();
         const count = reader.int();
-        if (count < 0 || count > MAX_CURSORS) throw new ProtocolError('invalid close cursor count');
+        if (count < 0 || count > MAX_CURSOR_ID) throw new ProtocolError('invalid close cursor count');
         for (let i = 0; i < count; i++) closed.push(reader.int());
       } else if (op === CALL.SET_SCHEMA) {
         reader.byte();
@@ -497,8 +497,10 @@ class Peer {
   }
 
   allocateCursor() {
-    if (this.cursors.size >= MAX_CURSORS) throw new OracleError(1000, 'maximum open cursors exceeded');
-    do { this.cursorId = this.cursorId % 65535 + 1; } while (this.cursors.has(this.cursorId));
+    if (this.cursors.size >= this.options.database.security.instance.openCursors) {
+      throw new OracleError(1000, 'maximum open cursors exceeded');
+    }
+    do { this.cursorId = this.cursorId % MAX_CURSOR_ID + 1; } while (this.cursors.has(this.cursorId));
     return this.cursorId;
   }
 

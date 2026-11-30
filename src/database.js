@@ -10,6 +10,7 @@ import { materializedCommand, materializedDefinition, materializedPrivileges, ma
 import { queryLock, transactionMode } from './transaction-sql.js';
 import { constraintMetadata, defaultOnNullColumns, hasExplicitNotNull, replaceColumnDefinition, withoutIdentity, withoutReferences } from './constraints.js';
 import { OracleError, fail } from './errors.js';
+import { instanceCatalog, instanceViews, systemCommand } from './instance.js';
 import { arithmeticResult, compareDecimal, decimal, decimalArithmetic, exactOutput, fitNumber, isPackedNumber,
   numberLiteral, scaleTo } from './number.js';
 import { clockTimestamp, comparableTimestamp, extractTimestamp, fitTimestamp, formatTimestamp, isTimestamp, isTimestampType, parseTimestamp, supportsTimestampMask, timestampAtZone, timestampType, timestampWall, zoneMinutes } from './timestamps.js';
@@ -17,7 +18,8 @@ import { isLob, lobType, lobLength, lobSubstring, toBinaryLob, toCharacterLob } 
 import { addDateDays, dateDifference, dateFunctions, isDate, scalarFunctions, supportsDateFormat, supportsTimestampFormat } from './functions.js';
 import {
   checkTokens, dateLiteral, dictionaryViews, identifier, isDictionary, keyword, quoteName, quoteString,
-  preciseNumber, querySources, requireName, resultLabel, schemaName, sourceAlias, splitTopLevel, symbol, tokenize, translate, validateQuery, withoutAlias
+  positionQueryBinds, preciseNumber, querySources, requireName, requiresQueryShape, resultLabel, schemaName, sourceAlias, splitTopLevel,
+  symbol, tokenize, translate, validateQuery, withoutAlias
 } from './sql.js';
 
 const ddl = new Set(['CREATE', 'ALTER', 'DROP', 'TRUNCATE']);
@@ -92,8 +94,12 @@ function typeInfo(type) {
 }
 
 function restrictedDictionary(name) {
-  return name.startsWith('DBA_') || name === 'V$PWFILE_USERS';
+  return name.startsWith('DBA_') || ['V$PWFILE_USERS', 'V$PARAMETER', 'V$SYSTEM_PARAMETER', 'V$INSTANCE'].includes(name);
 }
+
+const instancePhysical = new Map([...instanceCatalog].map(([logical, physical]) => [physical, logical]));
+const catalogName = name => instancePhysical.get(name)
+  ?? (isDictionary(name) && !instanceCatalog.has(name) ? name : null);
 
 function enclosingView(source) {
   const nested = source && /^ORA_LITE_VCTE_([0-9A-F]+)_\d+$/.exec(source);
@@ -530,7 +536,7 @@ function translateDdl(tokens, session) {
     }
     if (keyword(option, 'RENAME') && keyword(rest[0], 'TO') && rest.length === 2) {
       const logical = schemaName(rest[1]);
-      if (isDictionary(logical)) fail(1031);
+      if (isDictionary(logical) && (!instanceCatalog.has(logical) || table.owner === 'SYS')) fail(1031);
       if (session.synonyms.find(table.owner, logical) || session.sequences.find(table.owner, logical) || session.program(table.owner, logical)) fail(955);
       const newName = quoteName(session.security.physical(table.owner, logical));
       return { statement: `ALTER TABLE ${table.name} RENAME TO ${newName}`, renameGrants: { table, logical } };
@@ -728,7 +734,8 @@ function mapSQLite(error, verb, user) {
 }
 
 const banner = 'Oracle Database 21c Enterprise Edition Release 21.0.0.0.0 - Production';
-const physicalObjects = [...dictionaryViews, ...securityTables, 'ORA_LITE_CONSTRAINT_INFO', 'ORA_LITE_RELATIONS'];
+const physicalDictionary = dictionaryViews.map(name => instanceCatalog.get(name) ?? name);
+const physicalObjects = [...physicalDictionary, ...securityTables, 'ORA_LITE_CONSTRAINT_INFO', 'ORA_LITE_RELATIONS'];
 const visibleObjects = `name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND UPPER(name) NOT IN (${physicalObjects.map(quoteString).join(', ')})`;
 const catalogViews = {
   TABLES: {
@@ -831,6 +838,7 @@ const declarations = `
     SELECT ${quoteString(banner)} AS BANNER,
            ${quoteString(banner + '\nVersion 21.3.0.0.0')} AS BANNER_FULL,
            ${quoteString(banner)} AS BANNER_LEGACY, 0 AS CON_ID;
+  ${instanceViews}
   ${synonymViews}
   ${sequenceViews}
   ${programViews}
@@ -858,14 +866,15 @@ export class Database {
       this.connection.aggregate('ORA_LITE_SUM', decimalAggregate(false));
       this.connection.aggregate('ORA_LITE_AVG', decimalAggregate(true));
       const version = this.connection.prepare('PRAGMA user_version').get().user_version;
-      if (version < 10) {
+      if (version < 11) {
         const views = new Set(this.connection.prepare("SELECT name FROM main.sqlite_schema WHERE type = 'view'")
           .all().map(view => view.name));
-        const reset = ['ORA_LITE_RELATIONS', 'ORA_LITE_CONSTRAINT_INFO', ...dictionaryViews].reverse().filter(name => views.has(name))
+        const reset = ['ORA_LITE_RELATIONS', 'ORA_LITE_CONSTRAINT_INFO', ...physicalDictionary].reverse().filter(name => views.has(name))
           .map(name => `DROP VIEW ${quoteName(name)};`).join(' ');
         this.security.atomic(() => {
-          this.connection.exec(reset + declarations + ' PRAGMA user_version=10;');
-          for (const privilege of [...(version < 7 ? synonymPrivileges : []), ...(version < 8 ? sequencePrivileges : []), ...(version < 9 ? programPrivileges : []), ...materializedPrivileges, ...triggerPrivileges]) {
+          this.connection.exec(reset + declarations + ' PRAGMA user_version=11;');
+          for (const privilege of [...(version < 7 ? synonymPrivileges : []), ...(version < 8 ? sequencePrivileges : []), ...(version < 9 ? programPrivileges : []),
+            ...(version < 10 ? [...materializedPrivileges, ...triggerPrivileges] : []), 'ALTER SYSTEM', 'RESTRICTED SESSION']) {
             this.security.run("INSERT OR IGNORE INTO ORA_LITE_SYSTEM_GRANTS VALUES ('DBA',?,1)", privilege);
           }
           if (this.security.account(this.security.bootstrap)) {
@@ -878,7 +887,7 @@ export class Database {
             if (version < 9) {
               this.security.run("INSERT OR IGNORE INTO ORA_LITE_SYSTEM_GRANTS VALUES (?,'CREATE PROCEDURE',0)", this.security.bootstrap);
             }
-            for (const privilege of ['CREATE MATERIALIZED VIEW', 'CREATE TRIGGER']) {
+            for (const privilege of version < 10 ? ['CREATE MATERIALIZED VIEW', 'CREATE TRIGGER'] : []) {
               this.security.run('INSERT OR IGNORE INTO ORA_LITE_SYSTEM_GRANTS VALUES (?,?,0)', this.security.bootstrap, privilege);
             }
           }
@@ -891,6 +900,7 @@ export class Database {
   }
 
   registerFunctions() {
+    const instance = this.security.instance;
     const prepareDate = offset => {
       const date = new Date((this.session.statementTime ?? this.now()).getTime() + offset * 60000);
       return date.toISOString().slice(0, 19).replace('T', ' ');
@@ -913,6 +923,9 @@ export class Database {
       return clockTimestamp(now(), type, Number(args[0] ?? 6), utc ? '+00:00' : this.session.timeZone);
     } });
     const functions = {
+      OPEN_CURSORS: () => BigInt(instance.openCursors),
+      DEFAULT_CURSORS: () => Number(instance.memoryLimit === null),
+      LOGINS: () => instance.restricted ? 'RESTRICTED' : 'ALLOWED',
       ...scalarFunctions(numericValue),
       ...dates,
       USER: () => this.session.user,
@@ -1041,14 +1054,15 @@ export class Database {
         return levels;
       },
       ROWNUM_LIMIT: (operator, value) => {
+        const unlimited = Number.MAX_SAFE_INTEGER;
         if (value === null) return 0;
         const number = Number(numericValue(value));
         if (operator === '<') return Math.max(0, Math.min(MAX_ROWS + 1, Math.ceil(number) - 1));
         if (operator === '<=') return Math.max(0, Math.min(MAX_ROWS + 1, Math.floor(number)));
-        if (operator === '>') return number < 1 ? -1 : 0;
-        if (operator === '>=') return number <= 1 ? -1 : 0;
+        if (operator === '>') return number < 1 ? unlimited : 0;
+        if (operator === '>=') return number <= 1 ? unlimited : 0;
         if (operator === '=') return number === 1 ? 1 : 0;
-        return Number.isInteger(number) && number >= 1 && number <= MAX_ROWS + 1 ? number - 1 : -1;
+        return Number.isInteger(number) && number >= 1 && number <= MAX_ROWS + 1 ? number - 1 : unlimited;
       },
       SUBSTR: { fn: (value, start, length) => {
         if (value === null || start === null || length === null) return null;
@@ -1172,11 +1186,13 @@ class Session {
       this.transition('end', 'COMMIT');
     }
     this.sequences.flush();
+    this.security.instance.flush();
   }
 
   rollback() {
     if (this.inTransaction) this.transition('end', 'ROLLBACK');
     this.sequences.flush();
+    this.security.instance.flush();
   }
 
   close() {
@@ -1235,6 +1251,7 @@ class Session {
       const mode = transactionMode(tokens);
       if (mode) return this.setTransaction(mode, options.parseOnly);
       if (keyword(tokens[0], 'ALTER') && keyword(tokens[1], 'SESSION')) return this.alterSession(tokens, options);
+      if (keyword(tokens[0], 'ALTER') && keyword(tokens[1], 'SYSTEM')) return this.alterSystem(tokens, options);
       if (keyword(tokens[0], 'COMMIT') || keyword(tokens[0], 'ROLLBACK') || keyword(tokens[0], 'SAVEPOINT')) return this.control(tokens, options);
       if (administration) {
         if (bindCount) fail(1008);
@@ -1458,9 +1475,9 @@ class Session {
   }
 
   directRelation(owner, logical) {
-    const catalog = isDictionary(logical);
-    if (catalog && owner !== 'SYS') return null;
-    const unquoted = catalog ? logical : this.security.physical(owner, logical);
+    const catalog = isDictionary(logical) && owner === 'SYS';
+    if (isDictionary(logical) && !catalog && !instanceCatalog.has(logical)) return null;
+    const unquoted = catalog ? instanceCatalog.get(logical) ?? logical : this.security.physical(owner, logical);
     const relation = this.relation(unquoted);
     return relation ? { ...relation, name: quoteName(unquoted), unquoted, owner, logical, catalog } : null;
   }
@@ -1522,7 +1539,7 @@ class Session {
     const first = schemaName(tokens[index]);
     const qualified = symbol(tokens[index + 1], '.');
     const logical = qualified ? schemaName(tokens[index + 2]) : first;
-    const catalog = isDictionary(logical);
+    const catalog = isDictionary(logical) && (!instanceCatalog.has(logical) || (qualified ? first : schema) === 'SYS');
     const owner = qualified ? first : catalog ? 'SYS' : schema;
     const end = index + (qualified ? 3 : 1);
     if (follow) {
@@ -1533,7 +1550,7 @@ class Session {
     }
     if (catalog && !dictionary) fail(1031);
     if (catalog && owner !== 'SYS' || !this.security.account(owner)) fail(942, undefined, tokens[index].offset);
-    const unquoted = catalog ? logical : this.security.physical(owner, logical);
+    const unquoted = catalog ? instanceCatalog.get(logical) ?? logical : this.security.physical(owner, logical);
     return { name: quoteName(unquoted), unquoted, owner, logical, catalog, end };
   }
 
@@ -1623,6 +1640,8 @@ class Session {
   rewriteSources(tokens, context = this.permissions, schema = this.schema, direct = false, view, dependencies) {
     const ctePrefix = view && 'ORA_LITE_VCTE_' + Buffer.from(view).toString('hex').toUpperCase() + '_';
     const { sources, ctes } = querySources(tokens, ctePrefix);
+    const sourceColumns = requiresQueryShape(tokens)
+      ? this.connection.prepare('SELECT name FROM pragma_table_info(?)') : null;
     const replacements = new Map(ctes.map(({ index, internal }) => [index, {
       end: index + 1, tokens: [{ ...tokens[index], kind: 'identifier', value: internal }]
     }]));
@@ -1637,9 +1656,10 @@ class Session {
           ...(explicitAlias ? [] : [{ ...object, kind: 'identifier' }])] });
         continue;
       }
-      const catalog = isDictionary(logical);
+      const catalog = isDictionary(logical) && !instanceCatalog.has(logical);
       const lookupOwner = catalog && (!qualified || owner === context.user) ? 'SYS' : owner;
-      const target = this.lookupRelation(lookupOwner, logical, !qualified);
+      const target = this.lookupRelation(lookupOwner, logical, !qualified)
+        ?? (!qualified && instanceCatalog.has(logical) ? this.directRelation('SYS', logical) : null);
       if (!target) fail(942, undefined, object.offset);
       if (target.synonym) dependencies?.add(logical);
       const allowed = target.catalog ? this.dictionaryAllowed(context, target.logical, direct)
@@ -1651,11 +1671,12 @@ class Session {
       const physical = target.unquoted;
       this.assertNotMutating(physical);
       if (!explicitAlias) qualifications.set(JSON.stringify([owner, logical]), object);
+      const columns = sourceColumns?.all(physical).map(row => row.name);
       if (physical === logical) {
-        if (qualified) replacements.set(start, { end, tokens: [object] });
+        if (qualified || columns) replacements.set(start, { end, tokens: [{ ...object, sourceColumns: columns }] });
         continue;
       }
-      const replacement = [{ kind: 'identifier', value: physical, offset: object.offset }];
+      const replacement = [{ kind: 'identifier', value: physical, offset: object.offset, sourceColumns: columns }];
       if (physical !== logical && !explicitAlias) replacement.push({ ...object, kind: 'identifier' });
       replacements.set(start, { end, tokens: replacement });
     }
@@ -1677,7 +1698,7 @@ class Session {
   prepareAccess(query, { context = this.permissions, direct = false, target, readTarget, verb, columns } = {}) {
     const contexts = new Map();
     const views = new Map();
-    const trustedView = source => source && (isDictionary(source) || source === 'ORA_LITE_RELATIONS' || source === 'ORA_LITE_CONSTRAINT_INFO');
+    const trustedView = source => source && (catalogName(source) || source === 'ORA_LITE_RELATIONS' || source === 'ORA_LITE_CONSTRAINT_INFO');
     const constraints = target ? this.foreignAccess(target.unquoted, verb) : { reads: new Set(), writes: new Map() };
     const dispatchTriggers = target && verb && this.triggers.has(target.unquoted);
     const viewOwners = this.connection.prepare("SELECT name FROM main.sqlite_schema WHERE type='view'").all();
@@ -1720,8 +1741,8 @@ class Session {
         }
       } else if (!view && (target?.unquoted === name || readTarget?.unquoted === name || constraints.reads.has(name))) {
         allowed = true;
-      } else if (isDictionary(name)) {
-        allowed = this.dictionaryAllowed(effective, name, direct || Boolean(view));
+      } else if (catalogName(name)) {
+        allowed = this.dictionaryAllowed(effective, catalogName(name), direct || Boolean(view));
       } else {
         allowed = (database === 'main' || database === null) && this.security.allowed(effective, owner, logical, 'SELECT', '', direct || Boolean(view));
       }
@@ -1843,8 +1864,9 @@ class Session {
     let blocked = false;
     this.connection.setAuthorizer((action, name, _column, _database, source) => {
       if (action === sqlite.SQLITE_READ && enclosingView(source) === physical) {
-        if (isDictionary(name) && !restrictedDictionary(name)) return sqlite.SQLITE_OK;
-        const object = isDictionary(name) ? { owner: 'SYS', name } : this.security.object(name);
+        const catalog = catalogName(name);
+        if (catalog && !restrictedDictionary(catalog)) return sqlite.SQLITE_OK;
+        const object = catalog ? { owner: 'SYS', name: catalog } : this.security.object(name);
         if (object.owner !== owner && !context.objectRows.some(row => row.OWNER === object.owner &&
           row.OBJECT === object.name && ['SELECT', 'READ'].includes(row.PRIVILEGE) && row.GRANTEE === owner && row.DELEGABLE)) blocked = true;
       }
@@ -1971,7 +1993,7 @@ class Session {
   }
 
   prepareDml(input) {
-    const tokens = validateDml(input, this);
+    const tokens = positionQueryBinds(validateDml(input, this));
     const verb = tokens[0].value;
     const target = this.writeTarget(tokens, verb === 'UPDATE' ? 1 : 2, verb);
     const { table, fields, metadata } = target;
@@ -2122,6 +2144,18 @@ class Session {
     return noResult(0);
   }
 
+  alterSystem(tokens, { parseOnly }) {
+    const command = systemCommand(tokens);
+    this.security.require(this.permissions, 'ALTER SYSTEM');
+    if (parseOnly) return noResult(0);
+    const instance = this.security.instance;
+    if (command.action === 'cursors') instance.setCursorLimit(command.value, command.scope);
+    if (command.action === 'logons') instance.restricted = command.restricted;
+    // In rollback-journal mode with synchronous=FULL, committed pages have
+    // already been synchronized. CHECKPOINT can leave the current transaction open.
+    return noResult(0);
+  }
+
   alterSession(tokens, { parseOnly }) {
     const [, , set, parameter, equal, value] = tokens;
     if (tokens.length !== 6 || !keyword(set, 'SET') || !symbol(equal, '=')) fail(905);
@@ -2151,7 +2185,7 @@ class Session {
       tokens = lock.tokens;
     }
     validateQuery(tokens);
-    const sources = this.rewriteLobLength(this.rewritePrograms(this.rewriteSources(tokens), tokens));
+    const sources = this.rewriteLobLength(this.rewritePrograms(this.rewriteSources(positionQueryBinds(tokens)), tokens));
     const sequences = this.resolveSequenceReferences(sources);
     const statement = this.prepareAccess(translate(this.withQuerySequences(sources, sequences), this.user, { query: true, result: true }));
     if (lock) {
@@ -2178,7 +2212,7 @@ class Session {
     const columns = sqliteColumns.map(({ name, type, table, column }, index) => {
       const label = projections[index]?.label ?? resultLabel(name);
       const sample = rows.find(row => row[index] !== null && row[index] !== '')?.[index];
-      const origin = table && column && !isDictionary(table)
+      const origin = table && column && !catalogName(table)
         ? this.connection.prepare('SELECT "notnull" AS required, pk FROM pragma_table_info(?) WHERE name = ?').get(table, column)
         : null;
       const { origin: requested, sourceName, hint, precise } = projections[index] ?? {};

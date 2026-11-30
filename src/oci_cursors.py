@@ -149,6 +149,8 @@ class DescribedCursors:
         if not columns:
             stream.write_packet(TNS_DATA, tns.encode_status_oci(seq.next()))
             return None, [], {}
+        if len(self.statements) >= backend.open_cursor_limit():
+            raise BackendError("maximum open cursors exceeded", ora_code=1000)
         # The pinned OCI OER publishes the low byte of the cursor id.
         if cursor == 0:
             cursor = next((number for number in range(3, 256) if number not in self.statements), 0)

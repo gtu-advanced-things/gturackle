@@ -134,6 +134,8 @@ export class OciPeer {
     }
     if (this.state !== 'ready') throw new OracleError(1012, 'not logged on');
     switch (op) {
+      case 'open_cursor_limit':
+        return database.security.instance.openCursors;
       case 'execute': case 'parse':
         return this.session.execute(sql, binds.map(decode), { parseOnly: op === 'parse', ociTimeZone: this.ociTimeZone });
       case 'batch':

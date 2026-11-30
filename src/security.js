@@ -1,5 +1,6 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { fail } from './errors.js';
+import { InstanceSettings } from './instance.js';
 import { triggerPrivileges, triggerTable } from './triggers.js';
 import { materializedPrivileges, materializedTables } from './materialized.js';
 import { programPrivileges, programTable } from './plsql.js';
@@ -13,7 +14,7 @@ const objects = new Set(['SELECT', 'READ', 'INSERT', 'UPDATE', 'DELETE', 'ALTER'
 const grantNames = new Set([...objects, 'EXECUTE']);
 const columnPrivileges = new Set(['INSERT', 'UPDATE', 'REFERENCES']);
 const systems = new Set([
-  'CREATE SESSION', 'ALTER SESSION', ...ownerPrivileges, 'CREATE USER', 'ALTER USER', 'DROP USER',
+  'CREATE SESSION', 'ALTER SESSION', 'ALTER SYSTEM', 'RESTRICTED SESSION', ...ownerPrivileges, 'CREATE USER', 'ALTER USER', 'DROP USER',
   'CREATE ROLE', 'ALTER ANY ROLE', 'DROP ANY ROLE', 'GRANT ANY PRIVILEGE', 'GRANT ANY ROLE', 'GRANT ANY OBJECT PRIVILEGE',
   'SELECT ANY DICTIONARY', 'UNLIMITED TABLESPACE', 'CREATE ANY TABLE', 'CREATE ANY VIEW',
   'ALTER ANY TABLE', 'DROP ANY TABLE', 'DROP ANY VIEW', 'CREATE ANY INDEX', 'DROP ANY INDEX',
@@ -247,6 +248,7 @@ export class Security {
   constructor(connection, bootstrap) {
     this.connection = connection;
     connection.exec(definitions);
+    this.instance = new InstanceSettings(this);
     const configuration = this.get('SELECT VALUE FROM ORA_LITE_SECURITY WHERE NAME=?', 'bootstrap');
     this.bootstrap = configuration?.VALUE ?? bootstrap;
     if (!configuration) {
@@ -342,13 +344,23 @@ export class Security {
       if (!this.get("SELECT 1 FROM ORA_LITE_SYSTEM_GRANTS WHERE GRANTEE=? AND PRIVILEGE='SYSDBA'", name)) fail(1017);
       return { user: 'SYS', authenticatedUser: name, sysdba: true };
     }
-    if (!this.context(name).system.has('CREATE SESSION')) fail(1045, `user ${name} lacks CREATE SESSION privilege; logon denied`);
+    const { system } = this.context(name);
+    if (!system.has('CREATE SESSION')) fail(1045, `user ${name} lacks CREATE SESSION privilege; logon denied`);
+    if (this.instance.restricted && !system.has('RESTRICTED SESSION')) fail(1035);
     if (account.EXPIRED) fail(28001, 'the password has expired');
     return { user: name, authenticatedUser: name, sysdba: false };
   }
 
   physical(owner, name) {
-    return owner === this.bootstrap ? name : prefix + encodeName(owner) + '_' + encodeName(name);
+    const encoded = prefix + encodeName(owner) + '_' + encodeName(name);
+    if (owner !== this.bootstrap) return encoded;
+    // Older files used the original spelling in the bootstrap schema. Prefer
+    // exact matches so both those objects and encoded neighbors remain usable.
+    const existing = this.all("SELECT name FROM main.sqlite_schema WHERE type IN ('table','view','index') AND (name=? COLLATE NOCASE OR name=?)",
+      name, encoded).map(row => row.name);
+    if (existing.includes(encoded)) return encoded;
+    if (existing.includes(name)) return name;
+    return name === name.toUpperCase() && !existing.length ? name : encoded;
   }
 
   object(physical) {

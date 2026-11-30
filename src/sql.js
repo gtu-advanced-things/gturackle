@@ -228,6 +228,7 @@ export function validateQuery(tokens) {
   for (const {select, from, group, groupEnd} of blocks) {
     const modifier = ['DISTINCT', 'ALL', 'UNIQUE'].some(word => keyword(tokens[select + 1], word));
     const projections = splitTopLevel(tokens.slice(select + (modifier ? 2 : 1), from)).map(withoutAlias);
+    if (projections.some(projection => projection.length === 0)) fail(936, undefined, tokens[from].offset);
     const grouping = group === undefined ? null : splitTopLevel(tokens.slice(group + 2, groupEnd));
     validateGrouping(projections, grouping);
     if (blocks.length > 1) {
@@ -457,33 +458,216 @@ export function preciseNumber(expression) {
 const word = value => ({ kind: 'word', value });
 const fragment = value => ({ kind: 'fragment', value });
 
-function rankedLimit(body, { tokens, offset, limit, percent, order }) {
+const outerJoinMarker = (tokens, index) =>
+  symbol(tokens[index], '(') && symbol(tokens[index + 1], '+') && symbol(tokens[index + 2], ')');
+
+const hasLegacyOuterJoin = tokens => tokens.some((_token, index) => outerJoinMarker(tokens, index));
+
+export const requiresQueryShape = tokens => hasLegacyOuterJoin(tokens)
+  || tokens.some((token, index) => keyword(token, 'TIES') && keyword(tokens[index - 1], 'WITH'));
+
+export function positionQueryBinds(tokens) {
+  if (!tokens.some(token => token.kind === 'bind' && !token.position)
+    || !requiresQueryShape(tokens) && !tokens.some(token => keyword(token, 'ROWNUM'))) return tokens;
+  // Join predicates, hidden sort keys, and row limits can change bind order.
+  let position = 0;
+  return tokens.map(token => token.kind === 'bind' ? { ...token, position: ++position } : token);
+}
+
+function logicalParts(tokens, operator) {
+  const parts = [];
+  let start = 0;
+  let depth = 0;
+  let cases = 0;
+  let between = false;
+  for (const [index, token] of tokens.entries()) {
+    if (symbol(token, '(')) depth++;
+    if (symbol(token, ')')) depth--;
+    if (depth !== 0) continue;
+    if (keyword(token, 'CASE')) cases++;
+    if (keyword(token, 'END')) cases--;
+    if (cases !== 0) continue;
+    if (keyword(token, 'BETWEEN')) between = true;
+    if (keyword(token, 'AND') && between) between = false;
+    else if (keyword(token, operator)) {
+      parts.push(tokens.slice(start, index));
+      start = index + 1;
+    }
+  }
+  return [...parts, tokens.slice(start)];
+}
+
+function conjuncts(tokens) {
+  while (symbol(tokens[0], '(') && closingParen(tokens, 0) === tokens.length - 1) tokens = tokens.slice(1, -1);
+  if (logicalParts(tokens, 'OR').length > 1) return [tokens];
+  const parts = logicalParts(tokens, 'AND');
+  return parts.length === 1 ? parts : parts.flatMap(conjuncts);
+}
+
+function querySource(tokens) {
+  const inline = symbol(tokens[0], '(');
+  const nameEnd = inline ? closingParen(tokens, 0) + 1
+    : symbol(tokens[1], '.') ? 3 : 1;
+  const alias = tokens[nameEnd] ?? tokens[nameEnd - 1];
+  if (!identifier(alias) || tokens.length > nameEnd + 1) fail(933, undefined, alias?.offset);
+  return { alias: alias.value, columns: tokens[0].sourceColumns ?? [], tokens };
+}
+
+function* blockIndexes(tokens) {
+  for (let index = 0; index < tokens.length; index++) {
+    if (symbol(tokens[index], '(') && (keyword(tokens[index + 1], 'SELECT') || keyword(tokens[index + 1], 'WITH'))) {
+      index = closingParen(tokens, index);
+    } else yield index;
+  }
+}
+
+const blockHasMarker = tokens => blockIndexes(tokens).some(index => outerJoinMarker(tokens, index));
+
+function outerJoinPredicate(tokens, sources) {
+  const marked = new Set();
+  const ordinary = new Set();
+  const stripped = [];
+  let subquery = false;
+  for (let index = 0; index < tokens.length; index++) {
+    const token = tokens[index];
+    if (symbol(token, '(') && (keyword(tokens[index + 1], 'SELECT') || keyword(tokens[index + 1], 'WITH'))) {
+      const end = closingParen(tokens, index);
+      stripped.push(...tokens.slice(index, end + 1));
+      index = end;
+      subquery = true;
+      continue;
+    }
+    if (outerJoinMarker(tokens, index)) fail(920, undefined, token.offset);
+    let end = index + 1;
+    if (identifier(token)) {
+      while (symbol(tokens[end], '.') && identifier(tokens[end + 1])) end += 2;
+      const marker = outerJoinMarker(tokens, end);
+      if (marker || !symbol(tokens[end], '(')) {
+        const column = tokens[end - 1];
+        const candidates = end > index + 1 ? sources.filter(source => source.alias === tokens[end - 3].value)
+          : sources.filter(source => source.columns.includes(column.value));
+        if (marker && candidates.length !== 1) fail(candidates.length ? 918 : 904, undefined, column.offset);
+        if (candidates.length === 1) (marker ? marked : ordinary).add(candidates[0]);
+      }
+      stripped.push(...tokens.slice(index, end));
+      index = end - 1 + (marker ? 3 : 0);
+    } else stripped.push(token);
+  }
+  if (marked.size > 1) fail(1468);
+  const [target] = marked;
+  const branches = logicalParts(tokens, 'OR');
+  if (target && branches.length > 1 && branches.some(branch => !blockHasMarker(branch))) fail(1719);
+  if (target && subquery) fail(1799);
+  if (target && ordinary.has(target)) fail(1416);
+  return { tokens: stripped, target, ordinary };
+}
+
+function legacyOuterJoinBlock(tokens) {
   const select = rootIndex(tokens, token => keyword(token, 'SELECT'));
-  const items = setSelectItems(tokens, select);
+  if (select < 0 || !blockHasMarker(tokens.slice(select))) return tokens;
+  const from = rootIndex(tokens, token => keyword(token, 'FROM'), select + 1);
+  const where = rootIndex(tokens, token => keyword(token, 'WHERE'), from + 1);
+  const end = rootIndex(tokens, token => ['GROUP', 'HAVING', 'ORDER', 'CONNECT', 'START'].some(key => keyword(token, key)), where + 1);
+  const sourcesEnd = where < 0 ? (end < 0 ? tokens.length : end) : where;
+  const fromTokens = tokens.slice(from + 1, sourcesEnd);
+  if (rootIndex(fromTokens, token => keyword(token, 'JOIN')) >= 0) fail(25156);
+  const filter = where < 0 ? [] : tokens.slice(where + 1, end < 0 ? undefined : end);
+  if (where < 0 || blockHasMarker(tokens.slice(select, where)) || end >= 0 && blockHasMarker(tokens.slice(end))) fail(30563);
+
+  const sources = splitTopLevel(fromTokens).map(querySource);
+  const conditions = conjuncts(filter).map(part => outerJoinPredicate(part, sources));
+  const outer = new Set(conditions.filter(condition => condition.target && condition.ordinary.size).map(({ target }) => target));
+  if (sources.length === 2 && outer.size > 1) fail(1416);
+  const predicates = conditions.filter(({ target }) => !outer.has(target)).map(({ tokens }) => tokens);
+  const and = parts => parts.flatMap((part, index) => [...(index ? [word('AND')] : []),
+    { kind: 'symbol', value: '(' }, ...part, { kind: 'symbol', value: ')' }]);
+  const joined = sources.flatMap((source, index) => {
+    // A two-source right join preserves the original order of columns in SELECT *.
+    const right = sources.length === 2 && outer.has(sources[0]);
+    if (!index) return source.tokens;
+    const target = right ? sources[0] : source;
+    if (!outer.has(target)) return [word('CROSS'), word('JOIN'), ...source.tokens];
+    const matching = conditions.filter(condition => condition.target === target);
+    if (!right && matching.some(condition => [...condition.ordinary].some(source => sources.indexOf(source) >= index))) fail(933);
+    return [word(right ? 'RIGHT' : 'LEFT'), word('JOIN'), ...source.tokens, word('ON'),
+      ...and(matching.map(condition => condition.tokens))];
+  });
+  if (sources.length > 2 && outer.has(sources[0])) fail(933);
+  return [...tokens.slice(0, from + 1), ...joined, ...(predicates.length ? [word('WHERE'), ...and(predicates)] : []),
+    ...(end < 0 ? [] : tokens.slice(end))];
+}
+
+function legacyOuterJoins(tokens) {
+  if (!hasLegacyOuterJoin(tokens)) return tokens;
+  const split = rootIndex(tokens, setOperator);
+  if (split < 0) return legacyOuterJoinBlock(tokens);
+  const next = split + 1 + Number(keyword(tokens[split + 1], 'ALL') || keyword(tokens[split + 1], 'DISTINCT'));
+  return [...legacyOuterJoinBlock(tokens.slice(0, split)), ...tokens.slice(split, next), ...legacyOuterJoins(tokens.slice(next))];
+}
+
+function rankedLimitPlan(tokens, { offset, limit, percent, order }, user) {
+  const select = rootIndex(tokens, token => keyword(token, 'SELECT'));
+  const from = rootIndex(tokens, token => keyword(token, 'FROM'), select + 1);
+  const rawItems = setSelectItems(tokens, select);
+  const hasWildcard = rawItems.some(item => explicitGroup(item) === '*');
+  const compound = rootIndex(tokens, setOperator) >= 0;
+  const distinct = keyword(tokens[select + 1], 'DISTINCT') || keyword(tokens[select + 1], 'UNIQUE');
+  const items = hasWildcard ? expandRankedWildcard(tokens, rawItems, from, order, compound) : rawItems;
   const expressions = items.map(withoutAlias);
   const labels = items.map(setLabel);
-  if (new Set(labels.map(name => name.toUpperCase())).size !== labels.length) fail(918);
 
   const columns = labels.map((_name, index) => 'C' + index);
+  const hidden = [];
   const orderKeys = splitTopLevel(orderNulls(tokens).slice(order + 2)).map(term => {
     const expression = term.slice(0, -2 - Number(['ASC', 'DESC'].some(word => keyword(term.at(-3), word))));
     const [key] = expression;
-    let index = expression.length === 1 && key?.kind === 'number' ? Number(key.value) - 1 : -1;
+    const ordinal = expression.length === 1 && key?.kind === 'number' && /^\d+$/.test(key.value);
+    let index = ordinal ? Number(key.value) - 1 : -1;
+    if (ordinal && !columns[index]) fail(1785, 'ORDER BY item must be the number of a SELECT-list expression', key.offset);
     if (index === -1 && expression.length === 1 && identifier(key)) index = labels.indexOf(key.value);
     if (index < 0) index = expressions.findIndex(item => signature(item) === signature(expression));
-    if (!columns[index]) fail(933, 'FETCH WITH TIES order keys must be projected');
-    return columns[index] + ' ' + term.slice(expression.length).map(literalSql).join(' ');
+    let column = columns[index];
+    if (!column) {
+      if (compound) fail(1785, 'ORDER BY item must be the number of a SELECT-list expression', key?.offset);
+      if (distinct) fail(933, 'FETCH WITH TIES on DISTINCT requires projected sort keys');
+      column = 'K' + hidden.length;
+      hidden.push({ column, expression });
+    }
+    return column + ' ' + term.slice(expression.length).map(literalSql).join(' ');
   }).join(', ');
   const count = percent === undefined ? limit
     : `(SELECT ORA_LITE_PERCENT_LIMIT(COUNT(*), ${percent}) FROM ORA_LITE_TIE_INPUT)`;
   const projection = columns.map((column, index) => column + ' AS ' + quoteName(labels[index])).join(', ');
-  return `WITH ORA_LITE_TIE_INPUT(${columns.join(', ')}) AS MATERIALIZED (${body}),
+  const inputColumns = [...columns, ...hidden.map(key => key.column)];
+  const comma = { kind: 'symbol', value: ',' };
+  const start = from - rawItems.reduce((length, item) => length + item.length, rawItems.length - 1);
+  const bodyTokens = [
+    ...tokens.slice(0, start),
+    ...items.flatMap((item, index) => index ? [comma, ...item] : item),
+    ...hidden.flatMap(key => [comma, fragment(translate(key.expression, user))]),
+    ...tokens.slice(from, order)
+  ];
+  const render = body => `WITH ORA_LITE_TIE_INPUT(${inputColumns.join(', ')}) AS MATERIALIZED (${body}),
     ORA_LITE_TIE_BOUNDS AS (SELECT ${offset ?? 0} AS FIRST_ROW, ${count} AS N),
     ORA_LITE_TIE_RANKS AS (
       SELECT *, ROW_NUMBER() OVER (ORDER BY ${orderKeys}) AS RN,
                 RANK() OVER (ORDER BY ${orderKeys}) AS RK FROM ORA_LITE_TIE_INPUT)
     SELECT ${projection} FROM ORA_LITE_TIE_RANKS CROSS JOIN ORA_LITE_TIE_BOUNDS
     WHERE N > 0 AND RN > FIRST_ROW AND RK <= FIRST_ROW + N ORDER BY RN`;
+  return { tokens: bodyTokens, render };
+}
+
+function expandRankedWildcard(tokens, items, from, order, compound) {
+  const end = rootIndex(tokens, token => ['WHERE', 'GROUP', 'HAVING', 'CONNECT', 'START'].some(key => keyword(token, key)), from + 1);
+  const sourceTokens = tokens.slice(from + 1, end < 0 ? order : end);
+  if (compound || !sourceTokens[0]?.sourceColumns?.length || splitTopLevel(sourceTokens).length !== 1
+      || rootIndex(sourceTokens, token => keyword(token, 'JOIN')) >= 0) fail(933, 'FETCH WITH TIES requires an explicit select list for this source');
+  const { alias, columns } = querySource(sourceTokens);
+  return items.flatMap(item => {
+    if (explicitGroup(item) !== '*') return [item];
+    if (item.length === 3 && item[0].value !== alias) fail(904, undefined, item[0].offset);
+    return columns.map(value => [{ kind: 'identifier', value }]);
+  });
 }
 
 function encodeConstantNumbers(tokens) {
@@ -533,36 +717,55 @@ function simpleHierarchy(tokens, user) {
   return [...projection, tokens[from], fragment(levels), ...(order < 0 ? [] : tokens.slice(order))];
 }
 
+const rownumReference = (tokens, index) => keyword(tokens[index], 'ROWNUM')
+  && !symbol(tokens[index - 1], '.') && !symbol(tokens[index + 1], '.');
+const blockHasRownum = tokens => blockIndexes(tokens).some(index => rownumReference(tokens, index));
+const reverseComparison = new Map([['<', '>'], ['<=', '>='], ['>', '<'], ['>=', '<=']]);
+
+function rownumBound(predicate, user) {
+  const comparison = rootIndex(predicate, token => token.kind === 'symbol' && comparisons.has(token.value));
+  if (comparison < 0 || logicalParts(predicate, 'OR').length > 1) fail(933);
+  const left = predicate.slice(0, comparison);
+  const right = predicate.slice(comparison + 1);
+  const operator = predicate[comparison].value;
+  const reversed = right.length === 1 && keyword(right[0], 'ROWNUM');
+  const expression = reversed ? left : right;
+  if ((!reversed && !(left.length === 1 && keyword(left[0], 'ROWNUM')))
+    || !expression.length || blockHasRownum(expression)) fail(933);
+  const test = reversed ? reverseComparison.get(operator) ?? operator : operator;
+  return `ORA_LITE_ROWNUM_LIMIT(${quoteString(test)}, ${translate(expression, user)})`;
+}
+
 function withRownum(tokens, user) {
   const where = rootIndex(tokens, token => keyword(token, 'WHERE'));
   const order = rootIndex(tokens, token => keyword(token, 'ORDER'));
   const predicateEnd = where < 0 ? -1 : rootIndex(tokens, token =>
     ['GROUP', 'HAVING', 'ORDER', 'UNION', 'MINUS', 'EXCEPT', 'INTERSECT'].some(key => keyword(token, key)), where + 1);
   const predicate = where < 0 ? [] : tokens.slice(where + 1, predicateEnd < 0 ? undefined : predicateEnd);
-  const rownumPredicate = rootIndex(predicate, token => keyword(token, 'ROWNUM')) >= 0;
-  const projection = tokens.slice(0, where < 0 ? (order < 0 ? undefined : order) : where);
-  const hasRownum = rootIndex(projection, token => keyword(token, 'ROWNUM')) >= 0;
+  const rownumPredicate = blockHasRownum(predicate);
+  const select = rootIndex(tokens, token => keyword(token, 'SELECT'));
+  const from = rootIndex(tokens, token => keyword(token, 'FROM'), select + 1);
+  const projection = tokens.slice(select + 1, from);
+  const hasRownum = blockHasRownum(projection);
   if (!rownumPredicate && !hasRownum) return null;
 
   let rowFilter = '';
+  const filters = [];
   if (rownumPredicate) {
-    const [name, operator, ...bound] = predicate;
-    if (!keyword(name, 'ROWNUM') || operator?.kind !== 'symbol' || !bound.length
-        || !['<', '<=', '>', '>=', '=', '!=', '<>', '^='].includes(operator.value)
-        || predicateEnd >= 0 && predicateEnd !== order
-        || rootIndex(bound, token => ['AND', 'OR', 'ROWNUM'].some(key => keyword(token, key))) >= 0) fail(933);
-    rowFilter = ` LIMIT ORA_LITE_ROWNUM_LIMIT(${quoteString(operator.value)}, ${translate(bound, user)})`;
+    if (predicateEnd >= 0 && predicateEnd !== order) fail(933);
+    const bounds = [];
+    for (const condition of conjuncts(predicate)) {
+      if (blockHasRownum(condition)) bounds.push(rownumBound(condition, user));
+      else filters.push(`(${translate(condition, user)})`);
+    }
+    rowFilter = ' LIMIT ' + (bounds.length === 1 ? bounds[0] : `MIN(${bounds.join(', ')})`);
   }
-  const from = rootIndex(tokens, token => keyword(token, 'FROM'));
   const beforeOrder = rownumPredicate ? where : order < 0 ? tokens.length : order;
-  let depth = 0;
-  const items = tokens.slice(0, beforeOrder).map((token, index) => {
-    if (symbol(token, '(')) depth++;
-    if (symbol(token, ')')) depth--;
-    if (depth === 0 && index < from && keyword(token, 'ROWNUM')) return fragment('ROW_NUMBER() OVER ()');
-    return token;
-  });
-  const body = translate(items, user) + rowFilter;
+  const items = tokens.slice(0, beforeOrder);
+  for (const index of blockIndexes(projection)) {
+    if (rownumReference(projection, index)) items[select + 1 + index] = fragment('ROW_NUMBER() OVER ()');
+  }
+  const body = translate(items, user) + (filters.length ? ' WHERE ' + filters.join(' AND ') : '') + rowFilter;
   const tail = order < 0 ? '' : ' ' + translate(tokens.slice(order), user);
   return { body, tail, rowFilter: Boolean(rowFilter) };
 }
@@ -638,7 +841,7 @@ function compoundWithDuplicates(tokens, user) {
 export const dictionaryViews = Object.freeze([
   'DUAL', 'ALL_USERS', 'USER_TABLES', 'ALL_TABLES', 'USER_TAB_COLUMNS', 'ALL_TAB_COLUMNS', 'USER_OBJECTS', 'ALL_OBJECTS',
   'USER_VIEWS', 'USER_INDEXES', 'USER_IND_COLUMNS', 'USER_CONSTRAINTS', 'ALL_CONSTRAINTS',
-  'USER_CONS_COLUMNS', 'ALL_CONS_COLUMNS', 'NLS_SESSION_PARAMETERS', 'V$VERSION',
+  'USER_CONS_COLUMNS', 'ALL_CONS_COLUMNS', 'NLS_SESSION_PARAMETERS', 'V$VERSION', 'V$PARAMETER', 'V$SYSTEM_PARAMETER', 'V$INSTANCE',
   'DBA_USERS', 'USER_USERS', 'DBA_ROLES', 'DBA_ROLE_PRIVS', 'USER_ROLE_PRIVS', 'DBA_SYS_PRIVS', 'USER_SYS_PRIVS',
   'DBA_TAB_PRIVS', 'ALL_TAB_PRIVS', 'USER_TAB_PRIVS', 'DBA_COL_PRIVS', 'ALL_COL_PRIVS', 'USER_COL_PRIVS',
   'SESSION_ROLES', 'SESSION_PRIVS', 'ROLE_ROLE_PRIVS', 'ROLE_SYS_PRIVS', 'ROLE_TAB_PRIVS', 'V$PWFILE_USERS',
@@ -686,21 +889,24 @@ const expressionBoundaries = new Set([
 const valueWords = new Set(['NULL', ...pseudocolumns.keys()]);
 
 export function isDictionary(name) {
-  return dictionaryNames.has(name.toUpperCase());
+  return dictionaryNames.has(name);
 }
 
 export function translate(input, user, { query = false, result = false } = {}) {
+  input = positionQueryBinds(input);
   if (query) validateQuery(input);
   const limit = query ? rowLimit(input, user) : { tokens: input, suffix: '' };
+  const ranked = limit.order === undefined ? null : rankedLimitPlan(limit.tokens, limit, user);
+  const selected = ranked?.tokens ?? limit.tokens;
+  const inputTokens = result ? encodeConstantNumbers(selected) : selected;
   const finish = body => {
-    if (limit.order !== undefined) return rankedLimit(body, limit);
+    if (ranked) return ranked.render(body);
     if (limit.percent === undefined) return body + limit.suffix;
     return `WITH ORA_LITE_PERCENT_ROWS AS MATERIALIZED (${body})
        SELECT * FROM ORA_LITE_PERCENT_ROWS
        LIMIT ${limit.offset ? limit.offset + ', ' : ''}(SELECT ORA_LITE_PERCENT_LIMIT(COUNT(*), ${limit.percent}) FROM ORA_LITE_PERCENT_ROWS)`;
   };
-  const inputTokens = result ? encodeConstantNumbers(limit.tokens) : limit.tokens;
-  const tokens = query ? simpleHierarchy(orderNulls(inputTokens), user) : inputTokens;
+  const tokens = query ? simpleHierarchy(legacyOuterJoins(orderNulls(inputTokens)), user) : inputTokens;
   const compound = query ? compoundWithDuplicates(tokens, user) : null;
   if (compound) return finish(compound);
   const rownum = query ? withRownum(tokens, user) : null;
@@ -730,7 +936,7 @@ export function translate(input, user, { query = false, result = false } = {}) {
 }
 
 function literalSql(token) {
-  if (token.kind === 'bind') return '?';
+  if (token.kind === 'bind') return token.position ? '?' + token.position : '?';
   if (token.kind === 'string') return token.value === '' ? 'NULL' : quoteString(token.value);
   if (token.kind === 'identifier' || (token.kind === 'word' && /[$#]/.test(token.value))) return quoteName(token.value);
   return token.value;

@@ -9,6 +9,7 @@
   "scripts": {
     "start": "node src/main.js",
     "test": "node --test",
+    "test:student-sql": "node --test test/student_sql.test.js",
     "test:parity": "node --test --test-name-pattern='Oracle 21c SQL behavior corpus' test/server.test.js",
     "test:coverage": "node --test --experimental-test-coverage"
   },

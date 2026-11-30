@@ -110,7 +110,8 @@ test('views, indexes, ALTER TABLE, TRUNCATE and read-only dictionary surfaces', 
     [['IDX_ITEMS_NAME', 'INDEX'], ['ITEM_NAMES', 'VIEW'], ['Items', 'TABLE']]);
   assert.match(session.execute('SELECT banner FROM v$version').rows[0][0], /Oracle Database 21c/);
   assert.throws(() => session.execute('DELETE FROM DUAL'), isOra(1031));
-  assert.throws(() => session.execute('DROP VIEW "dual"'), isOra(1031));
+  assert.throws(() => session.execute('DROP VIEW DUAL'), isOra(1031));
+  assert.throws(() => session.execute('DROP VIEW "dual"'), isOra(942));
   session.execute('TRUNCATE TABLE "Items"');
   assert.deepEqual(session.execute('SELECT * FROM item_names').rows, []);
   session.execute('DROP VIEW item_names');
