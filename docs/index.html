@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="description" content="gturackle is a JavaScript Oracle SQL compatibility project for Georgian Technical University research and education.">
+  <title>gturackle · Georgian Technical University research and education</title>
+  <style>
+    :root {
+      color-scheme: light;
+      --page: #f5f5ef;
+      --text: #152420;
+      --muted: #40574f;
+      --line: #c2d0c8;
+      --accent: #075747;
+      --code: #142a24;
+      --mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+      font-family: system-ui, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--page); color: var(--text); line-height: 1.55; }
+    a { color: var(--accent); text-underline-offset: 0.22em; }
+    :is(a, .table-wrap, pre):focus-visible { outline: 2px solid #126a58; outline-offset: 4px; }
+    .wrap { width: min(66rem, 100% - 3rem); margin-inline: auto; }
+    .site-header { border-bottom: 1px solid var(--line); }
+    .site-header .wrap { display: flex; justify-content: space-between; align-items: center; gap: 1rem; min-height: 4.5rem; }
+    .brand { font: 700 1rem var(--mono); color: var(--text); text-decoration: none; }
+    main { padding-block: clamp(3rem, 8vw, 6rem) 4rem; }
+    h1, h2, p { margin: 0; }
+    h1 { font: 750 clamp(2.6rem, 10vw, 6rem)/1 var(--mono); letter-spacing: -0.085em; }
+    h2 { font-size: 1.4rem; line-height: 1.3; }
+    .purpose { font-size: clamp(1.1rem, 2.3vw, 1.4rem); max-width: 36rem; margin-top: 1.25rem; }
+    .actions { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 1.75rem; align-items: center; }
+    .button { display: inline-block; color: white; background: var(--accent); padding: 0.65rem 1rem; border-radius: 0.3rem; text-decoration: none; font-weight: 650; }
+    .button:hover { background: #073e34; }
+    .summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(1.5rem, 5vw, 4rem); border-top: 1px solid var(--line); margin-top: clamp(2.5rem, 6vw, 4rem); padding-top: 2rem; }
+    .summary p { margin-top: 0.65rem; color: var(--muted); }
+    .summary ul { padding-inline-start: 1.25rem; margin: 0.85rem 0 0; }
+    .summary li + li { margin-top: 0.4rem; }
+    pre { margin: 0.85rem 0; max-width: 100%; overflow-x: auto; padding: 1rem; background: var(--code); color: #edf9f1; border-radius: 0.35rem; }
+    code { font-family: var(--mono); font-size: 0.87em; }
+    .parity { margin-top: 3rem; border-top: 1px solid var(--line); padding-top: 2rem; }
+    .parity p { margin-block: 0.65rem 1rem; }
+    .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 0.35rem; }
+    table { border-collapse: collapse; min-width: 46rem; font-size: 0.93rem; }
+    th, td { text-align: start; vertical-align: top; padding: 0.8rem; border-bottom: 1px solid var(--line); }
+    thead th { background: var(--code); color: #edf9f1; }
+    tbody th { width: 11rem; }
+    tbody td { width: 40%; }
+    tbody tr:nth-child(even) { background: #ebefe8; }
+    tbody tr:last-child > * { border-bottom: 0; }
+    footer { padding-block: 1.25rem; border-top: 1px solid var(--line); color: var(--muted); }
+    @media (max-width: 42rem) { .wrap { width: calc(100% - 2rem); } .summary { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <header class="site-header">
+    <div class="wrap">
+      <a class="brand" href="./">gturackle</a>
+      <a href="https://github.com/gtu-advanced-things/gturackle">GitHub repository</a>
+    </div>
+  </header>
+  <main class="wrap">
+    <h1>gturackle</h1>
+    <p class="purpose">A JavaScript Oracle SQL compatibility project for Georgian Technical University research and education.</p>
+    <div class="actions">
+      <a class="button" href="#quick-start">Quick start</a>
+      <a href="#feature-parity">Feature parity</a>
+    </div>
+    <div class="summary">
+      <section aria-labelledby="capabilities">
+        <h2 id="capabilities">What you can explore</h2>
+        <p>The database stores data in one SQLite file, accepts one active Oracle Net client, and runs on Node.js.</p>
+        <ul>
+          <li>SQL queries and data changes, including <code>MERGE</code>.</li>
+          <li>Standalone PL/SQL, triggers, and materialized views with complete refresh.</li>
+          <li>Timestamp types and LOB reads through Python Thin and Oracle Instant Client.</li>
+        </ul>
+        <p>See the compatibility audit for supported forms and comparisons with Oracle Database 21c XE.</p>
+      </section>
+      <section aria-labelledby="quick-start">
+        <h2 id="quick-start">Quick start</h2>
+        <p>Use Node.js 24.12+ on the 24.x line, or 25.1+.</p>
+        <pre tabindex="0" aria-label="Clone and run gturackle"><code>git clone https://github.com/gtu-advanced-things/gturackle.git
+cd gturackle
+ORACLE_LITE_PASSWORD=local-dev-password npm start</code></pre>
+        <p>Connect to <code>127.0.0.1:1521/ORCLPDB1</code> as <code>APP</code>.</p>
+        <p><a href="https://github.com/gtu-advanced-things/gturackle#connect-from-python">Connect from Python</a></p>
+      </section>
+    </div>
+    <section class="parity" aria-labelledby="feature-parity">
+      <h2 id="feature-parity">Feature parity with Oracle Database 21c</h2>
+      <p><a href="https://github.com/gtu-advanced-things/gturackle/blob/main/PARITY.md">Read the test methods and Oracle references</a></p>
+      <div class="table-wrap" role="region" aria-labelledby="feature-parity" tabindex="0">
+        <table aria-labelledby="feature-parity">
+          <thead>
+            <tr>
+              <th scope="col">Area</th>
+              <th scope="col">Checked behavior</th>
+              <th scope="col">Known boundaries</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <th scope="row">Lexing and grammar</th>
+              <td>Oracle alternative quotes, quoted projections, direct table and column case, <code>SELECT UNIQUE</code>, required <code>FROM</code> in 21c query blocks, rejection of <code>AS</code> for table aliases, inequality operators, and statement-specific trailing-delimiter errors.</td>
+              <td>Full Oracle grammar and name resolution. SQLite prevents two physical objects whose names differ only in case. Some nested and correlated references inherit SQLite resolution.</td>
+            </tr>
+            <tr>
+              <th scope="row">Relational queries</th>
+              <td>ANSI joins, common aggregates, <code>GROUP BY</code> and <code>HAVING</code>, scalar subqueries with ORA-01427 for multiple rows, nonrecursive CTEs, default null ordering, <code>ROW_NUMBER</code>, and common analytic syntax.</td>
+              <td>Oracle outer-join <code>(+)</code>, recursive subquery factoring, general analytic checks, <code>MODEL</code>, <code>MATCH_RECOGNIZE</code>, <code>PIVOT</code>, flashback, lock contention between sessions, and some view-locking rules.</td>
+            </tr>
+            <tr>
+              <th scope="row">Row limiting and hierarchies</th>
+              <td>Nested row limits, bound counts, negative and fractional counts, null offsets, <code>FETCH PERCENT</code> with or without <code>OFFSET</code>, <code>FETCH WITH TIES</code> on projected sort keys, simple <code>ROWNUM</code> predicates, and <code>CONNECT BY LEVEL &lt;[=] n</code> over <code>DUAL</code>.</td>
+              <td><code>FETCH WITH TIES</code> with wildcard projections or sort keys outside the select list, general predicates involving <code>ROWNUM</code>, and parent-child hierarchy traversal.</td>
+            </tr>
+            <tr>
+              <th scope="row">Set operators</th>
+              <td><code>UNION</code>, <code>INTERSECT</code>, <code>MINUS</code>, <code>EXCEPT</code> and their <code>ALL</code> forms with explicit projections. Tests cover duplicate nulls, tuple multiplicities and common arity and literal-type errors, and Oracle alias resolution in mixed <code>MINUS ALL</code> queries.</td>
+              <td>Type checking for every mix of columns, binds, expressions and nested branches. Wildcards in the operands of <code>MINUS ALL</code>, <code>EXCEPT ALL</code> and <code>INTERSECT ALL</code>.</td>
+            </tr>
+            <tr>
+              <th scope="row">Expressions</th>
+              <td>Oracle arithmetic and concatenation precedence, null and empty-string concatenation, literal blank padding, some implicit conversions, three-valued predicates, <code>LIKE</code> and <code>CASE</code>.</td>
+              <td>Complete implicit conversion, CHAR comparison against stored columns, linguistic collation and full expression type inference.</td>
+            </tr>
+            <tr>
+              <th scope="row">Numeric and string functions</th>
+              <td>Decimal tie rounding, <code>TRUNC</code>, <code>MOD</code>, <code>NVL</code>/<code>NVL2</code>, <code>DECODE</code> short-circuiting with statically typed initial arms, <code>GREATEST</code>/<code>LEAST</code>, padding and search functions, raw conversion, limited <code>TO_CHAR</code> masks and <code>REGEXP_LIKE</code> conditions.</td>
+              <td>Complete Oracle format models and globalization, full POSIX regex equivalence, and the full function catalog.</td>
+            </tr>
+            <tr>
+              <th scope="row">Dates and types</th>
+              <td>Gregorian <code>DATE</code> literals, date arithmetic, month-end handling, date truncation, flexible date separators and exact <code>FX</code> masks, session date and timestamp format settings, Oracle base-100 wire numbers and literal exponent bounds, exact wide <code>NUMBER</code> storage, binds, comparisons and arithmetic, and byte/character lengths, CHAR padding and RAW.</td>
+              <td>Mixed numeric representations in some set and sort operations, every implicit conversion and rounding rule, intervals, other national character types, JSON, XML and object types.</td>
+            </tr>
+            <tr>
+              <th scope="row">Timestamps</th>
+              <td><code>TIMESTAMP</code>, <code>TIMESTAMP WITH TIME ZONE</code> and <code>TIMESTAMP WITH LOCAL TIME ZONE</code>, fixed offsets, nine fractional digits in storage, literals, binds and fetches, session time zones, selected format masks, <code>TO_TIMESTAMP</code>, <code>TO_TIMESTAMP_TZ</code>, <code>EXTRACT</code>, casts and <code>AT TIME ZONE</code>.</td>
+              <td>Named regions and daylight-saving rules, datetime interval arithmetic and the complete format model.</td>
+            </tr>
+            <tr>
+              <th scope="row">Triggers</th>
+              <td>Before and after row and statement triggers, view <code>INSTEAD OF</code> triggers, <code>:OLD</code> and <code>:NEW</code>, trigger conditions, <code>UPDATE OF</code>, enable and disable, sequences, audit writes and rollback.</td>
+              <td>Compound and DDL triggers, complete compilation diagnostics, ordering controls and statement timing for compound DML.</td>
+            </tr>
+            <tr>
+              <th scope="row">Materialized views</th>
+              <td>Stored snapshots, immediate and deferred build, complete refresh on demand or commit, <code>DBMS_MVIEW.REFRESH</code>, staleness and dictionary views.</td>
+              <td>Fast refresh, materialized view logs, query rewrite, and full dependency and refresh semantics for complex queries.</td>
+            </tr>
+            <tr>
+              <th scope="row">Large objects</th>
+              <td>CLOB, NCLOB and BLOB column storage, null and empty values, <code>EMPTY_CLOB</code> and <code>EMPTY_BLOB</code>, conversion functions, selected <code>LENGTH</code>, <code>DBMS_LOB.GETLENGTH</code> and <code>DBMS_LOB.SUBSTR</code> behavior, and Thin and OCI locator reads with offsets.</td>
+              <td>Temporary and writable locators, direct LOB binds and output buffer defines, BFILE, SecureFiles and storage clauses, and the full set of SQL operations and datatype restrictions for LOBs.</td>
+            </tr>
+            <tr>
+              <th scope="row">DDL, DML and constraints</th>
+              <td>Create tables, views and indexes, CTAS, local private and public synonyms, view replacement, multi-column ADD, rename, DROP and TRUNCATE guards, defaults including <code>DEFAULT ON NULL</code>, primary-key and foreign-key validation, checks, bound DML and basic array DML.</td>
+              <td>Remote synonyms and database links, <code>RETURNING INTO</code>, deferred constraints, storage clauses and general <code>ALTER TABLE</code> operations.</td>
+            </tr>
+            <tr>
+              <th scope="row">Compound DML</th>
+              <td>Local table targets for <code>MERGE</code> with table or query sources, matched updates, optional post-update deletes, unmatched inserts, branch filters, basic duplicate-match handling, and column and object privileges. Unconditional and conditional <code>INSERT ALL</code>, <code>INSERT FIRST</code>, <code>ELSE</code>, defaults and per-row sequence reuse. Failed statements roll back writes across targets.</td>
+              <td>Updatable view targets, remote objects, <code>LOG ERRORS</code>, and some duplicate-match and sequence behavior from Oracle&#x27;s internal retries.</td>
+            </tr>
+            <tr>
+              <th scope="row">Sequences and identity</th>
+              <td>Global and session sequences, <code>NEXTVAL</code> and <code>CURRVAL</code>, multi-row allocation, cycle and bounds, cache metadata, restart, grants, sequence defaults, and identity <code>ALWAYS</code> and <code>BY DEFAULT [ON NULL]</code>. Identity columns support adding to existing data, generation changes, <code>START WITH LIMIT VALUE</code>, rename and removal.</td>
+              <td>Scalable and sharded sequences, some dependency and cache edge cases, adding an identity together with an inline primary or unique key, and crash allocation behavior described below.</td>
+            </tr>
+            <tr>
+              <th scope="row">Account and privilege administration</th>
+              <td>Password and schema-only accounts, built-in <code>SYS</code> and <code>SYSTEM</code>, <code>SYSDBA</code> on Thin and OCI, lock and expiry flags, roles with optional passwords, nested roles, default and session role selection, direct and <code>PUBLIC</code> grants, selected system privileges, table/view and column grants, delegation, and grant revocation.</td>
+              <td>Common users and roles, proxy and external authentication, administrative modes beyond <code>SYSDBA</code>, full password profiles and lockout policies, secure application roles, auditing, privileges on unsupported object types, and exact allocation for finite tablespace quotas.</td>
+            </tr>
+            <tr>
+              <th scope="row">Transactions</th>
+              <td>Rollback of a failed statement, savepoints, pre-DDL implicit commit, autocommit, disconnect rollback, <code>DBMS_TRANSACTION.LOCAL_TRANSACTION_ID</code> in SQL, committed state after process exit or restart. <code>SET TRANSACTION</code> accepts read-only, read/write and isolation clauses. <code>SELECT FOR UPDATE</code> supports basic local queries with <code>OF</code>, <code>NOWAIT</code>, <code>WAIT</code> and <code>SKIP LOCKED</code> syntax and opens a transaction.</td>
+              <td>Separate concurrent snapshots, distributed transactions, cross-client row-lock contention, named-transaction diagnostics, some optimizer-specific view and join lock rules, and application continuity.</td>
+            </tr>
+            <tr>
+              <th scope="row">Dictionary</th>
+              <td>Selected columns in <code>DUAL</code>, <code>V$VERSION</code>, <code>ALL_USERS</code>, the table/column/object views, <code>USER_VIEWS</code>, <code>USER_INDEXES</code>, <code>USER_IND_COLUMNS</code>, <code>NLS_SESSION_PARAMETERS</code> and the <code>USER_</code>/<code>ALL_</code> constraint and constraint-column views. Constraint rows cover named and generated primary, unique, foreign, CHECK and NOT NULL constraints and reference names. Synonym, sequence and identity views have <code>USER_*</code>, <code>ALL_*</code> and <code>DBA_*</code> forms. Security views include account, role, system privilege, object grant, column grant and currently enabled privilege information, plus <code>V$PWFILE_USERS</code>.</td>
+              <td>Full column coverage, Oracle-generated name numbering, remaining <code>DBA_*</code> and most <code>V$*</code> views.</td>
+            </tr>
+            <tr>
+              <th scope="row">Errors and PL/SQL</th>
+              <td>Anonymous and nested blocks, standalone procedures and functions, scalar variables, named and default arguments, local <code>OUT</code> and <code>IN OUT</code>, IF and loops, exception handlers, static SQL, <code>SQL%ROWCOUNT</code> and related attributes, and procedure, argument and source metadata. Execution covers owner and invoker rights, <code>EXECUTE</code> grants and statement rollback.</td>
+              <td>Packages, overloaded and local declarations, cursors, collections, <code>%TYPE</code> and <code>%ROWTYPE</code>, dynamic SQL, client OUT binds, compiler diagnostics and dependency invalidation, and complete rights and error-stack semantics.</td>
+            </tr>
+            <tr>
+              <th scope="row">Clients</th>
+              <td>Password authentication and SQL over Oracle Net/TTC with <code>python-oracledb</code> Thin and Oracle Instant Client 21.24 via the optional OCI listener. Both listeners share one active session. Native tests cover direct server-version calls, explicit describe, fetch, re-execute and reparse on a statement handle.</td>
+              <td>Native array DML and cached execution with binds, SQL*Plus and PL/SQL Developer coverage, TLS, DRCP and advanced bind types. SQL*Plus commands such as <code>DESCRIBE</code> and <code>SHOW</code> belong to the client.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="wrap"><a href="https://github.com/gtu-advanced-things/gturackle/blob/main/LICENSE">MIT License</a></div>
+  </footer>
+</body>
+</html>
