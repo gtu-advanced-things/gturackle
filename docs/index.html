@@ -20,189 +20,675 @@
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--page); color: var(--text); line-height: 1.55; }
     a { color: var(--accent); text-underline-offset: 0.22em; }
-    :is(a, .table-wrap, pre):focus-visible { outline: 2px solid #126a58; outline-offset: 4px; }
+    :is(a, pre):focus-visible { outline: 2px solid #126a58; outline-offset: 4px; }
     .wrap { width: min(66rem, 100% - 3rem); margin-inline: auto; }
     .site-header { border-bottom: 1px solid var(--line); }
-    .site-header .wrap { display: flex; justify-content: space-between; align-items: center; gap: 1rem; min-height: 4.5rem; }
-    .brand { font: 700 1rem var(--mono); color: var(--text); text-decoration: none; }
-    main { padding-block: clamp(3rem, 8vw, 6rem) 4rem; }
+    .site-header .wrap { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.6rem 1.25rem; min-height: 4.5rem; padding-block: 0.75rem; }
+    .brand { font: 750 1.15rem var(--mono); color: var(--text); text-decoration: none; }
+    nav { display: flex; flex-wrap: wrap; gap: 0.45rem 1.1rem; font-size: 0.93rem; }
+    main { padding-block: clamp(2rem, 6vw, 4rem); }
     h1, h2, p { margin: 0; }
-    h1 { font: 750 clamp(2.6rem, 10vw, 6rem)/1 var(--mono); letter-spacing: -0.085em; }
-    h2 { font-size: 1.4rem; line-height: 1.3; }
-    .purpose { font-size: clamp(1.1rem, 2.3vw, 1.4rem); max-width: 36rem; margin-top: 1.25rem; }
-    .actions { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 1.75rem; align-items: center; }
-    .button { display: inline-block; color: white; background: var(--accent); padding: 0.65rem 1rem; border-radius: 0.3rem; text-decoration: none; font-weight: 650; }
-    .button:hover { background: #073e34; }
-    .summary { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: clamp(1.5rem, 5vw, 4rem); border-top: 1px solid var(--line); margin-top: clamp(2.5rem, 6vw, 4rem); padding-top: 2rem; }
-    .summary p { margin-top: 0.65rem; color: var(--muted); }
-    .summary ul { padding-inline-start: 1.25rem; margin: 0.85rem 0 0; }
-    .summary li + li { margin-top: 0.4rem; }
+    h1 { font-size: clamp(2rem, 5vw, 3.35rem); line-height: 1.15; letter-spacing: -0.045em; }
+    h2 { font-size: clamp(1.45rem, 3vw, 2rem); line-height: 1.25; letter-spacing: -0.025em; }
+    .license-text { max-width: 75ch; padding: clamp(1rem, 3vw, 1.6rem); margin-top: 1rem; border: 1px solid var(--line); border-radius: 0.35rem; background: #fffefa; }
+    .license-text p + p { margin-top: 0.85rem; }
+    .copyright { font-weight: 650; }
+    .purpose { margin-top: 1.4rem; max-width: 63ch; color: var(--muted); }
+    .parity, .setup { margin-top: 2.5rem; border-top: 1px solid var(--line); padding-top: 1.5rem; }
+    .parity p, .setup p { margin-top: 0.65rem; }
+    .table-wrap { margin-top: 1.2rem; border: 1px solid var(--line); border-radius: 0.35rem; overflow: hidden; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.93rem; }
+    th, td { text-align: start; vertical-align: top; padding: 0.6rem 0.8rem; border-bottom: 1px solid var(--line); }
+    thead th { background: var(--code); color: #edf9f1; }
+    thead .status-heading { width: 9rem; }
+    tbody th[scope="row"] { font-weight: 450; overflow-wrap: anywhere; }
+    .group th { background: #dee9df; color: var(--text); font-weight: 750; }
+    tbody tr:nth-child(odd):not(.group) { background: #fdfdf8; }
+    tbody:last-child tr:last-child > * { border-bottom: 0; }
+    .status { white-space: nowrap; font-weight: 700; }
+    .status span { display: inline-block; width: 1.15em; }
+    .checked { color: var(--accent); }
+    .unchecked { color: #70450e; }
     pre { margin: 0.85rem 0; max-width: 100%; overflow-x: auto; padding: 1rem; background: var(--code); color: #edf9f1; border-radius: 0.35rem; }
     code { font-family: var(--mono); font-size: 0.87em; }
-    .parity { margin-top: 3rem; border-top: 1px solid var(--line); padding-top: 2rem; }
-    .parity p { margin-block: 0.65rem 1rem; }
-    .table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 0.35rem; }
-    table { border-collapse: collapse; min-width: 46rem; font-size: 0.93rem; }
-    th, td { text-align: start; vertical-align: top; padding: 0.8rem; border-bottom: 1px solid var(--line); }
-    thead th { background: var(--code); color: #edf9f1; }
-    tbody th { width: 11rem; }
-    tbody td { width: 40%; }
-    tbody tr:nth-child(even) { background: #ebefe8; }
-    tbody tr:last-child > * { border-bottom: 0; }
-    footer { padding-block: 1.25rem; border-top: 1px solid var(--line); color: var(--muted); }
-    @media (max-width: 42rem) { .wrap { width: calc(100% - 2rem); } .summary { grid-template-columns: 1fr; } }
+    @media (max-width: 42rem) {
+      .wrap { width: calc(100% - 2rem); }
+      th, td { padding: 0.55rem 0.55rem; }
+      thead .status-heading { width: 1%; }
+    }
   </style>
 </head>
 <body>
   <header class="site-header">
     <div class="wrap">
       <a class="brand" href="./">gturackle</a>
-      <a href="https://github.com/gtu-advanced-things/gturackle">GitHub repository</a>
+      <nav aria-label="Project navigation">
+        <a href="#license">License</a>
+        <a href="#feature-parity">Feature parity</a>
+        <a href="#quick-start">Quick start</a>
+        <a href="https://github.com/gtu-advanced-things/gturackle">GitHub repository</a>
+      </nav>
     </div>
   </header>
   <main class="wrap">
-    <h1>gturackle</h1>
-    <p class="purpose">A JavaScript Oracle SQL compatibility project for Georgian Technical University research and education.</p>
-    <div class="actions">
-      <a class="button" href="#quick-start">Quick start</a>
-      <a href="#feature-parity">Feature parity</a>
-    </div>
-    <div class="summary">
-      <section aria-labelledby="capabilities">
-        <h2 id="capabilities">What you can explore</h2>
-        <p>The database stores data in one SQLite file, accepts one active Oracle Net client, and runs on Node.js.</p>
-        <ul>
-          <li>SQL queries and data changes, including <code>MERGE</code>.</li>
-          <li>Standalone PL/SQL, triggers, and materialized views with complete refresh.</li>
-          <li>Timestamp types and LOB reads through Python Thin and Oracle Instant Client.</li>
-        </ul>
-        <p>See the compatibility audit for supported forms and comparisons with Oracle Database 21c XE.</p>
-      </section>
-      <section aria-labelledby="quick-start">
-        <h2 id="quick-start">Quick start</h2>
-        <p>Use Node.js 24.12+ on the 24.x line, or 25.1+.</p>
-        <pre tabindex="0" aria-label="Clone and run gturackle"><code>git clone https://github.com/gtu-advanced-things/gturackle.git
-cd gturackle
-ORACLE_LITE_PASSWORD=local-dev-password npm start</code></pre>
-        <p>Connect to <code>127.0.0.1:1521/ORCLPDB1</code> as <code>APP</code>.</p>
-        <p><a href="https://github.com/gtu-advanced-things/gturackle#connect-from-python">Connect from Python</a></p>
-      </section>
-    </div>
+    <section id="license" aria-labelledby="license-title">
+      <h1 id="license-title">MIT License</h1>
+      <div class="license-text">
+        <p class="copyright">Copyright (c) 2026 gturackle contributors</p>
+        <p>Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the &quot;Software&quot;), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:</p>
+        <p>The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.</p>
+        <p>THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.</p>
+      </div>
+    </section>
+    <p class="purpose">gturackle is a JavaScript Oracle SQL compatibility project for Georgian Technical University research and education. It runs on Node.js and stores data in one SQLite file with one active Oracle Net client.</p>
     <section class="parity" aria-labelledby="feature-parity">
       <h2 id="feature-parity">Feature parity with Oracle Database 21c</h2>
-      <p><a href="https://github.com/gtu-advanced-things/gturackle/blob/main/PARITY.md">Read the test methods and Oracle references</a></p>
-      <div class="table-wrap" role="region" aria-labelledby="feature-parity" tabindex="0">
+      <p><strong>Checked</strong> means the project verified the behavior as described. <strong>Unchecked</strong> marks gaps, partial coverage, or behavior awaiting verification. Live database comparisons used Oracle Database 21.3 Express Edition.</p>
+      <p><a href="https://github.com/gtu-advanced-things/gturackle/blob/main/PARITY.md">Read the project’s test methods and results</a> · <a href="https://docs.oracle.com/en/database/oracle/oracle-database/21/dblic/Licensing-Information.html">Compare Oracle 21c editions and options</a></p>
+      <div class="table-wrap">
         <table aria-labelledby="feature-parity">
           <thead>
             <tr>
-              <th scope="col">Area</th>
-              <th scope="col">Checked behavior</th>
-              <th scope="col">Known boundaries</th>
+              <th scope="col">Feature or behavior</th>
+              <th scope="col" class="status-heading">Status</th>
             </tr>
           </thead>
           <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">Lexing and grammar</th></tr>
             <tr>
-              <th scope="row">Lexing and grammar</th>
-              <td>Oracle alternative quotes, quoted projections, direct table and column case, <code>SELECT UNIQUE</code>, required <code>FROM</code> in 21c query blocks, rejection of <code>AS</code> for table aliases, inequality operators, and statement-specific trailing-delimiter errors.</td>
-              <td>Full Oracle grammar and name resolution. SQLite prevents two physical objects whose names differ only in case. Some nested and correlated references inherit SQLite resolution.</td>
+              <th scope="row">Oracle alternative quotes and quoted projections</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
-              <th scope="row">Relational queries</th>
-              <td>ANSI joins, common aggregates, <code>GROUP BY</code> and <code>HAVING</code>, scalar subqueries with ORA-01427 for multiple rows, nonrecursive CTEs, default null ordering, <code>ROW_NUMBER</code>, and common analytic syntax.</td>
-              <td>Oracle outer-join <code>(+)</code>, recursive subquery factoring, general analytic checks, <code>MODEL</code>, <code>MATCH_RECOGNIZE</code>, <code>PIVOT</code>, flashback, lock contention between sessions, and some view-locking rules.</td>
+              <th scope="row">Case-sensitive table and column names in direct references</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
-              <th scope="row">Row limiting and hierarchies</th>
-              <td>Nested row limits, bound counts, negative and fractional counts, null offsets, <code>FETCH PERCENT</code> with or without <code>OFFSET</code>, <code>FETCH WITH TIES</code> on projected sort keys, simple <code>ROWNUM</code> predicates, and <code>CONNECT BY LEVEL &lt;[=] n</code> over <code>DUAL</code>.</td>
-              <td><code>FETCH WITH TIES</code> with wildcard projections or sort keys outside the select list, general predicates involving <code>ROWNUM</code>, and parent-child hierarchy traversal.</td>
+              <th scope="row"><code>SELECT UNIQUE</code> and the required <code>FROM</code> clause in Oracle 21c</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
-              <th scope="row">Set operators</th>
-              <td><code>UNION</code>, <code>INTERSECT</code>, <code>MINUS</code>, <code>EXCEPT</code> and their <code>ALL</code> forms with explicit projections. Tests cover duplicate nulls, tuple multiplicities and common arity and literal-type errors, and Oracle alias resolution in mixed <code>MINUS ALL</code> queries.</td>
-              <td>Type checking for every mix of columns, binds, expressions and nested branches. Wildcards in the operands of <code>MINUS ALL</code>, <code>EXCEPT ALL</code> and <code>INTERSECT ALL</code>.</td>
+              <th scope="row">Oracle table-alias rules, inequality operators, and statement-specific terminator errors</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
-              <th scope="row">Expressions</th>
-              <td>Oracle arithmetic and concatenation precedence, null and empty-string concatenation, literal blank padding, some implicit conversions, three-valued predicates, <code>LIKE</code> and <code>CASE</code>.</td>
-              <td>Complete implicit conversion, CHAR comparison against stored columns, linguistic collation and full expression type inference.</td>
+              <th scope="row">Complete Oracle grammar and name resolution, including all nested and correlated references</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
             </tr>
             <tr>
-              <th scope="row">Numeric and string functions</th>
-              <td>Decimal tie rounding, <code>TRUNC</code>, <code>MOD</code>, <code>NVL</code>/<code>NVL2</code>, <code>DECODE</code> short-circuiting with statically typed initial arms, <code>GREATEST</code>/<code>LEAST</code>, padding and search functions, raw conversion, limited <code>TO_CHAR</code> masks and <code>REGEXP_LIKE</code> conditions.</td>
-              <td>Complete Oracle format models and globalization, full POSIX regex equivalence, and the full function catalog.</td>
+              <th scope="row">Physical objects whose names differ only by case</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">Relational queries</th></tr>
+            <tr>
+              <th scope="row">ANSI joins, common aggregates, <code>GROUP BY</code> and <code>HAVING</code></th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
-              <th scope="row">Dates and types</th>
-              <td>Gregorian <code>DATE</code> literals, date arithmetic, month-end handling, date truncation, flexible date separators and exact <code>FX</code> masks, session date and timestamp format settings, Oracle base-100 wire numbers and literal exponent bounds, exact wide <code>NUMBER</code> storage, binds, comparisons and arithmetic, and byte/character lengths, CHAR padding and RAW.</td>
-              <td>Mixed numeric representations in some set and sort operations, every implicit conversion and rounding rule, intervals, other national character types, JSON, XML and object types.</td>
+              <th scope="row">Scalar subqueries and ORA-01427 for multiple rows</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
-              <th scope="row">Timestamps</th>
-              <td><code>TIMESTAMP</code>, <code>TIMESTAMP WITH TIME ZONE</code> and <code>TIMESTAMP WITH LOCAL TIME ZONE</code>, fixed offsets, nine fractional digits in storage, literals, binds and fetches, session time zones, selected format masks, <code>TO_TIMESTAMP</code>, <code>TO_TIMESTAMP_TZ</code>, <code>EXTRACT</code>, casts and <code>AT TIME ZONE</code>.</td>
-              <td>Named regions and daylight-saving rules, datetime interval arithmetic and the complete format model.</td>
+              <th scope="row">Nonrecursive common table expressions</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
-              <th scope="row">Triggers</th>
-              <td>Before and after row and statement triggers, view <code>INSTEAD OF</code> triggers, <code>:OLD</code> and <code>:NEW</code>, trigger conditions, <code>UPDATE OF</code>, enable and disable, sequences, audit writes and rollback.</td>
-              <td>Compound and DDL triggers, complete compilation diagnostics, ordering controls and statement timing for compound DML.</td>
+              <th scope="row">Default null ordering, <code>ROW_NUMBER</code>, and common analytic syntax</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
-              <th scope="row">Materialized views</th>
-              <td>Stored snapshots, immediate and deferred build, complete refresh on demand or commit, <code>DBMS_MVIEW.REFRESH</code>, staleness and dictionary views.</td>
-              <td>Fast refresh, materialized view logs, query rewrite, and full dependency and refresh semantics for complex queries.</td>
+              <th scope="row">Legacy outer joins with <code>(+)</code></th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
             </tr>
             <tr>
-              <th scope="row">Large objects</th>
-              <td>CLOB, NCLOB and BLOB column storage, null and empty values, <code>EMPTY_CLOB</code> and <code>EMPTY_BLOB</code>, conversion functions, selected <code>LENGTH</code>, <code>DBMS_LOB.GETLENGTH</code> and <code>DBMS_LOB.SUBSTR</code> behavior, and Thin and OCI locator reads with offsets.</td>
-              <td>Temporary and writable locators, direct LOB binds and output buffer defines, BFILE, SecureFiles and storage clauses, and the full set of SQL operations and datatype restrictions for LOBs.</td>
+              <th scope="row">Recursive subquery factoring and general analytic checks</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
             </tr>
             <tr>
-              <th scope="row">DDL, DML and constraints</th>
-              <td>Create tables, views and indexes, CTAS, local private and public synonyms, view replacement, multi-column ADD, rename, DROP and TRUNCATE guards, defaults including <code>DEFAULT ON NULL</code>, primary-key and foreign-key validation, checks, bound DML and basic array DML.</td>
-              <td>Remote synonyms and database links, <code>RETURNING INTO</code>, deferred constraints, storage clauses and general <code>ALTER TABLE</code> operations.</td>
+              <th scope="row"><code>MODEL</code>, <code>MATCH_RECOGNIZE</code>, and <code>PIVOT</code></th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
             </tr>
             <tr>
-              <th scope="row">Compound DML</th>
-              <td>Local table targets for <code>MERGE</code> with table or query sources, matched updates, optional post-update deletes, unmatched inserts, branch filters, basic duplicate-match handling, and column and object privileges. Unconditional and conditional <code>INSERT ALL</code>, <code>INSERT FIRST</code>, <code>ELSE</code>, defaults and per-row sequence reuse. Failed statements roll back writes across targets.</td>
-              <td>Updatable view targets, remote objects, <code>LOG ERRORS</code>, and some duplicate-match and sequence behavior from Oracle&#x27;s internal retries.</td>
+              <th scope="row">Flashback queries and the full set of view-locking rules</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">Row limiting and hierarchies</th></tr>
+            <tr>
+              <th scope="row">Nested row limits, bound counts, negative and fractional counts, and null offsets</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
-              <th scope="row">Sequences and identity</th>
-              <td>Global and session sequences, <code>NEXTVAL</code> and <code>CURRVAL</code>, multi-row allocation, cycle and bounds, cache metadata, restart, grants, sequence defaults, and identity <code>ALWAYS</code> and <code>BY DEFAULT [ON NULL]</code>. Identity columns support adding to existing data, generation changes, <code>START WITH LIMIT VALUE</code>, rename and removal.</td>
-              <td>Scalable and sharded sequences, some dependency and cache edge cases, adding an identity together with an inline primary or unique key, and crash allocation behavior described below.</td>
+              <th scope="row"><code>FETCH PERCENT</code> with or without <code>OFFSET</code></th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
-              <th scope="row">Account and privilege administration</th>
-              <td>Password and schema-only accounts, built-in <code>SYS</code> and <code>SYSTEM</code>, <code>SYSDBA</code> on Thin and OCI, lock and expiry flags, roles with optional passwords, nested roles, default and session role selection, direct and <code>PUBLIC</code> grants, selected system privileges, table/view and column grants, delegation, and grant revocation.</td>
-              <td>Common users and roles, proxy and external authentication, administrative modes beyond <code>SYSDBA</code>, full password profiles and lockout policies, secure application roles, auditing, privileges on unsupported object types, and exact allocation for finite tablespace quotas.</td>
+              <th scope="row"><code>FETCH WITH TIES</code> on projected sort keys</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
-              <th scope="row">Transactions</th>
-              <td>Rollback of a failed statement, savepoints, pre-DDL implicit commit, autocommit, disconnect rollback, <code>DBMS_TRANSACTION.LOCAL_TRANSACTION_ID</code> in SQL, committed state after process exit or restart. <code>SET TRANSACTION</code> accepts read-only, read/write and isolation clauses. <code>SELECT FOR UPDATE</code> supports basic local queries with <code>OF</code>, <code>NOWAIT</code>, <code>WAIT</code> and <code>SKIP LOCKED</code> syntax and opens a transaction.</td>
-              <td>Separate concurrent snapshots, distributed transactions, cross-client row-lock contention, named-transaction diagnostics, some optimizer-specific view and join lock rules, and application continuity.</td>
+              <th scope="row">Simple <code>ROWNUM</code> predicates and <code>CONNECT BY LEVEL &lt;[=] n</code> over <code>DUAL</code></th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
-              <th scope="row">Dictionary</th>
-              <td>Selected columns in <code>DUAL</code>, <code>V$VERSION</code>, <code>ALL_USERS</code>, the table/column/object views, <code>USER_VIEWS</code>, <code>USER_INDEXES</code>, <code>USER_IND_COLUMNS</code>, <code>NLS_SESSION_PARAMETERS</code> and the <code>USER_</code>/<code>ALL_</code> constraint and constraint-column views. Constraint rows cover named and generated primary, unique, foreign, CHECK and NOT NULL constraints and reference names. Synonym, sequence and identity views have <code>USER_*</code>, <code>ALL_*</code> and <code>DBA_*</code> forms. Security views include account, role, system privilege, object grant, column grant and currently enabled privilege information, plus <code>V$PWFILE_USERS</code>.</td>
-              <td>Full column coverage, Oracle-generated name numbering, remaining <code>DBA_*</code> and most <code>V$*</code> views.</td>
+              <th scope="row"><code>FETCH WITH TIES</code> with wildcard projections or unprojected sort keys</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
             </tr>
             <tr>
-              <th scope="row">Errors and PL/SQL</th>
-              <td>Anonymous and nested blocks, standalone procedures and functions, scalar variables, named and default arguments, local <code>OUT</code> and <code>IN OUT</code>, IF and loops, exception handlers, static SQL, <code>SQL%ROWCOUNT</code> and related attributes, and procedure, argument and source metadata. Execution covers owner and invoker rights, <code>EXECUTE</code> grants and statement rollback.</td>
-              <td>Packages, overloaded and local declarations, cursors, collections, <code>%TYPE</code> and <code>%ROWTYPE</code>, dynamic SQL, client OUT binds, compiler diagnostics and dependency invalidation, and complete rights and error-stack semantics.</td>
+              <th scope="row">General <code>ROWNUM</code> predicates and parent-child hierarchy traversal</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">Set operators</th></tr>
+            <tr>
+              <th scope="row"><code>UNION</code>, <code>INTERSECT</code>, <code>MINUS</code>, <code>EXCEPT</code> and their <code>ALL</code> forms with explicit projections</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
-              <th scope="row">Clients</th>
-              <td>Password authentication and SQL over Oracle Net/TTC with <code>python-oracledb</code> Thin and Oracle Instant Client 21.24 via the optional OCI listener. Both listeners share one active session. Native tests cover direct server-version calls, explicit describe, fetch, re-execute and reparse on a statement handle.</td>
-              <td>Native array DML and cached execution with binds, SQL*Plus and PL/SQL Developer coverage, TLS, DRCP and advanced bind types. SQL*Plus commands such as <code>DESCRIBE</code> and <code>SHOW</code> belong to the client.</td>
+              <th scope="row">Duplicate nulls, tuple multiplicities, and common arity and literal-type errors</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Alias resolution in mixed <code>MINUS ALL</code> queries</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Type checking across all combinations of columns, binds, expressions, and nested branches</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Wildcard operands in <code>MINUS ALL</code>, <code>EXCEPT ALL</code>, or <code>INTERSECT ALL</code></th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">Expressions</th></tr>
+            <tr>
+              <th scope="row">Arithmetic and concatenation precedence</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Null and empty-string concatenation and literal blank padding</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Selected implicit conversions, three-valued predicates, <code>LIKE</code>, and <code>CASE</code></th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Complete implicit conversion and expression type inference</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Full <code>CHAR</code> comparison against stored columns and linguistic collation</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">Numeric and string functions</th></tr>
+            <tr>
+              <th scope="row">Decimal tie rounding, <code>TRUNC</code>, and <code>MOD</code></th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row"><code>NVL</code>, <code>NVL2</code>, and <code>DECODE</code> short-circuiting with statically typed initial branches</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row"><code>GREATEST</code>, <code>LEAST</code>, padding and search functions, and raw conversion</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Selected <code>TO_CHAR</code> masks and <code>REGEXP_LIKE</code> conditions</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">The complete Oracle function catalog, format models, and globalization rules</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Full POSIX regular-expression equivalence</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">Dates and types</th></tr>
+            <tr>
+              <th scope="row">Gregorian <code>DATE</code> literals, date arithmetic and truncation, and month-end handling</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Flexible date separators, exact <code>FX</code> masks, and session date and timestamp formats</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Oracle base-100 wire numbers, numeric literal exponent bounds, and wide <code>NUMBER</code> storage</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Exact numeric binds, comparisons, and arithmetic</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Character and byte lengths, <code>CHAR</code> padding, and <code>RAW</code></th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Complete mixed numeric behavior in set operations and sort order</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Every implicit conversion and rounding rule</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Intervals, remaining national character types, JSON, XML, and object types</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">Timestamps</th></tr>
+            <tr>
+              <th scope="row"><code>TIMESTAMP</code>, <code>TIMESTAMP WITH TIME ZONE</code>, and <code>TIMESTAMP WITH LOCAL TIME ZONE</code></th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Fixed offsets, nine fractional digits in storage, literals, binds, and fetches</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Session time zones, casts, <code>EXTRACT</code>, and <code>AT TIME ZONE</code></th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row"><code>TO_TIMESTAMP</code> and <code>TO_TIMESTAMP_TZ</code> with selected format masks</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Named time zones and daylight-saving rules</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Datetime interval arithmetic and the complete timestamp format model</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">Triggers</th></tr>
+            <tr>
+              <th scope="row">Before and after row and statement triggers</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">View <code>INSTEAD OF</code> triggers, <code>:OLD</code> and <code>:NEW</code>, and trigger conditions</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row"><code>UPDATE OF</code>, enable and disable, and sequence-backed keys</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Audit writes and rollback of a failed triggering statement</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Compound, DDL, and database-event triggers</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Full compilation diagnostics, trigger ordering controls, and statement timing for compound DML</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">Materialized views</th></tr>
+            <tr>
+              <th scope="row">Stored snapshots with immediate and deferred build</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Complete refresh on demand or on commit and <code>DBMS_MVIEW.REFRESH</code></th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Staleness and materialized-view dictionary views</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Fast refresh and materialized view logs</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Automatic query rewrite and complete dependency and refresh semantics for complex queries</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">Large objects</th></tr>
+            <tr>
+              <th scope="row">CLOB, NCLOB, and BLOB storage with distinct null and empty values</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row"><code>EMPTY_CLOB</code>, <code>EMPTY_BLOB</code>, conversion functions, and selected <code>LENGTH</code> behavior</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row"><code>DBMS_LOB.GETLENGTH</code>, <code>DBMS_LOB.SUBSTR</code>, and Thin and OCI locator reads with offsets</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Temporary and writable locators, direct LOB binds, and output-buffer defines</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">BFILE, SecureFiles, storage clauses, and complete LOB SQL operations and datatype restrictions</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">DDL, DML and constraints</th></tr>
+            <tr>
+              <th scope="row">Create tables, views and indexes, and create tables from queries</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Local private and public synonyms and view replacement</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Multi-column add, rename, drop and truncate guards</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Defaults, <code>DEFAULT ON NULL</code>, and primary-key, foreign-key, and check constraints</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Bound DML and basic array DML</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Remote synonyms and database links</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row"><code>RETURNING INTO</code> and deferrable constraints</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Storage clauses and the full range of <code>ALTER TABLE</code> operations</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">Compound DML</th></tr>
+            <tr>
+              <th scope="row">Local-table <code>MERGE</code> with table and query sources</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Matched updates, optional post-update deletes, unmatched inserts, and branch filters</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Basic duplicate-match handling and object and column privileges</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Unconditional and conditional <code>INSERT ALL</code>, <code>INSERT FIRST</code>, <code>ELSE</code>, and defaults</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Per-row sequence reuse and rollback across targets on failure</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Updatable view targets, remote objects, and <code>LOG ERRORS</code></th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Complete duplicate-match and sequence behavior during Oracle internal retries</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">Sequences and identity</th></tr>
+            <tr>
+              <th scope="row">Global and session sequences, <code>NEXTVAL</code>, <code>CURRVAL</code>, and multi-row allocation</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Cycle and bounds, cache metadata, restart, grants, and sequence defaults</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Identity <code>ALWAYS</code> and <code>BY DEFAULT [ON NULL]</code></th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Adding identity columns to existing data, generation changes, <code>START WITH LIMIT VALUE</code>, rename, and removal</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Scalable and sharded sequences and full dependency and cache behavior</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Adding an identity with an inline primary or unique key</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Exact sequence allocation parity after a crash</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">Account and privilege administration</th></tr>
+            <tr>
+              <th scope="row">Password and schema-only accounts, built-in <code>SYS</code> and <code>SYSTEM</code>, and Thin and OCI <code>SYSDBA</code></th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Account lock and expiry, password-protected and nested roles, and default and session role selection</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Direct and <code>PUBLIC</code> grants, selected system privileges, table, view and column grants, delegation, and revocation</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Common users and roles, proxy and external authentication, and other administrative modes</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Full password profiles and lockout policies, secure application roles, and auditing</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Grants on unsupported object types and exact finite tablespace quota allocation</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">Transactions</th></tr>
+            <tr>
+              <th scope="row">Failed-statement rollback, savepoints, pre-DDL implicit commit, and autocommit</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Disconnect rollback, committed data after restart, and <code>DBMS_TRANSACTION.LOCAL_TRANSACTION_ID</code></th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Read-only and read/write transactions and supported isolation syntax</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Basic local <code>SELECT FOR UPDATE</code>, including <code>OF</code>, <code>NOWAIT</code>, <code>WAIT</code>, and <code>SKIP LOCKED</code> syntax</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Multiple active sessions, independent concurrent snapshots, and cross-client row-lock contention</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Distributed transactions, named-transaction diagnostics, and application continuity</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Full optimizer-dependent view and join locking rules</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">Dictionary</th></tr>
+            <tr>
+              <th scope="row"><code>DUAL</code>, <code>V$VERSION</code>, <code>ALL_USERS</code>, and selected table, column, object, view, and index metadata</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Session parameters and selected constraint, constraint-column, synonym, sequence, and identity views</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Account, role, grant and enabled-privilege views, and <code>V$PWFILE_USERS</code></th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Complete dictionary columns, exact system-generated name numbering, and remaining <code>DBA_*</code> and <code>V$*</code> views</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">Errors and PL/SQL</th></tr>
+            <tr>
+              <th scope="row">Anonymous and nested blocks, standalone procedures and functions, and scalar variables</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Named and default arguments, local <code>OUT</code> and <code>IN OUT</code>, <code>IF</code>, loops, and exceptions</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Static SQL and <code>SQL%ROWCOUNT</code> and related attributes</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Procedure, argument and source metadata, owner and invoker rights, <code>EXECUTE</code> grants, and statement rollback</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Packages, overloaded and local declarations, explicit cursors, and collections</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row"><code>%TYPE</code>, <code>%ROWTYPE</code>, dynamic SQL, and client <code>OUT</code> binds</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Compiler diagnostics, dependency invalidation, and complete rights and error-stack semantics</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">Clients</th></tr>
+            <tr>
+              <th scope="row">Oracle Net/TTC password authentication, Python Thin and Oracle Instant Client 21.24, sharing one active session</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Native server version, explicit describe, fetch, re-execute, and reparse on one statement handle</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Basic TOra worksheet connectivity and committed writes</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Native array DML, cached execution with binds, and advanced bind types</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">End-to-end SQL*Plus and PL/SQL Developer coverage</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Oracle Net TLS and DRCP</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+          </tbody>
+          <tbody>
+            <tr class="group"><th scope="rowgroup" colspan="2">Database administration and Enterprise Edition options</th></tr>
+            <tr>
+              <th scope="row">Multitenant container and pluggable databases, including <code>ALTER SESSION SET CONTAINER</code></th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Instance startup and shutdown, <code>ALTER SYSTEM</code>, and server parameter files</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Physical tablespaces, datafiles, undo, and redo and archive logs</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Recovery Manager (RMAN), point-in-time recovery, and Flashback Database</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Data Pump, SQL*Loader, and external tables</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Oracle Real Application Clusters (RAC) and RAC One Node</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Data Guard, Active Data Guard, and Oracle Sharding</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Oracle Partitioning, parallel execution, Advanced Compression, and Database In-Memory</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Transparent Data Encryption, Data Redaction, Database Vault, and Label Security</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Oracle Text, Spatial, and native graph capabilities</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Scheduler jobs, Advanced Queuing, and Resource Manager</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Oracle optimizer plans, plan baselines, and automatic SQL tuning</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
+            </tr>
+            <tr>
+              <th scope="row">Enterprise Manager integration and Oracle Diagnostics and Tuning Packs</th>
+              <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
             </tr>
           </tbody>
         </table>
       </div>
     </section>
+    <section class="setup" aria-labelledby="quick-start">
+      <h2 id="quick-start">Quick start</h2>
+      <p>Use Node.js 24.12+ on the 24.x line, or 25.1+.</p>
+      <pre tabindex="0" aria-label="Clone and run gturackle"><code>git clone https://github.com/gtu-advanced-things/gturackle.git
+cd gturackle
+ORACLE_LITE_PASSWORD=local-dev-password npm start</code></pre>
+      <p>Connect to <code>127.0.0.1:1521/ORCLPDB1</code> as <code>APP</code>.</p>
+      <p><a href="https://github.com/gtu-advanced-things/gturackle#connect-from-python">Connect from Python</a></p>
+    </section>
   </main>
-  <footer>
-    <div class="wrap"><a href="https://github.com/gtu-advanced-things/gturackle/blob/main/LICENSE">MIT License</a></div>
-  </footer>
 </body>
 </html>
