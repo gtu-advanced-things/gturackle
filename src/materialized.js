@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { fail, OracleError } from './errors.js';
+import { removeComments } from './comments.js';
 import { identifier, keyword, querySources, quoteName, quoteString, schemaName, splitTopLevel, symbol, tokenize, validateQuery } from './sql.js';
 
 export const materializedPrivileges = ['CREATE MATERIALIZED VIEW', 'CREATE ANY MATERIALIZED VIEW',
@@ -181,6 +182,7 @@ export class MaterializedViews {
   drop(row) {
     const bases = this.db.all('SELECT BASE FROM ORA_LITE_MVIEW_BASES WHERE MVIEW=?', row.PHYSICAL);
     this.session.connection.exec('DROP TABLE ' + quoteName(row.PHYSICAL));
+    removeComments(this.db, row.PHYSICAL);
     this.db.run('DELETE FROM ORA_LITE_MVIEWS WHERE PHYSICAL=?', row.PHYSICAL);
     this.db.run('DELETE FROM ORA_LITE_OBJECT_GRANTS WHERE OWNER=? AND OBJECT=?', row.OWNER, row.NAME);
     this.invalidate(row.PHYSICAL);

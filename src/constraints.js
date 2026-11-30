@@ -1,4 +1,5 @@
-import { identifier, keyword, splitTopLevel, symbol, tokenize } from './sql.js';
+import { identifier, keyword, quoteName, splitTopLevel, symbol, tokenize } from './sql.js';
+import { fail } from './errors.js';
 
 const tableConstraint = token => ['CONSTRAINT', 'PRIMARY', 'FOREIGN', 'UNIQUE', 'CHECK']
   .some(word => keyword(token, word));
@@ -143,6 +144,64 @@ export function withoutReferences(sql, parent) {
     parts.push(sql.slice(start, removedAt).trimEnd() + (suffix ? ' ' + sql.slice(suffix - 1, end).trim() : ''));
   }
   return changed ? sql.slice(0, tokens[open].offset) + parts.join(', ') + sql.slice(close.offset - 1) : sql;
+}
+
+export function appendTableConstraint(sql, definition) {
+  const tokens = tokenize(sql);
+  const open = tokens.findIndex(token => symbol(token, '('));
+  const close = tokens[open + parentheses(tokens, open).length + 1].offset - 1;
+  return sql.slice(0, close) + ', ' + definition + sql.slice(close);
+}
+
+export function validateAddedConstraint(tokens, check) {
+  const list = start => {
+    const parts = parentheses(tokens, start);
+    if (!parts.length || splitTopLevel(parts).some(part => part.length !== 1 || !identifier(part[0]))) fail(1735);
+    return start + parts.length + 2;
+  };
+  if (check) {
+    const condition = parentheses(tokens, 3);
+    if (!condition.length || tokens.length !== condition.length + 5) fail(1735);
+    return;
+  }
+  if (!keyword(tokens[3], 'KEY')) fail(1735);
+  let at = list(4);
+  if (!keyword(tokens[at++], 'REFERENCES') || !identifier(tokens[at++])) fail(1735);
+  if (symbol(tokens[at], '.')) {
+    at++;
+    if (!identifier(tokens[at++])) fail(1735);
+  }
+  if (symbol(tokens[at], '(')) at = list(at);
+  if (keyword(tokens[at], 'ON') && keyword(tokens[at + 1], 'DELETE')) {
+    if (keyword(tokens[at + 2], 'CASCADE')) at += 3;
+    else if (keyword(tokens[at + 2], 'SET') && keyword(tokens[at + 3], 'NULL')) at += 4;
+  }
+  if (at !== tokens.length) fail(1735);
+}
+
+export function editNamedConstraint(sql, name, newName) {
+  const tokens = tokenize(sql);
+  const open = tokens.findIndex(token => symbol(token, '('));
+  const definitions = splitTopLevel(parentheses(tokens, open));
+  for (const [index, definition] of definitions.entries()) {
+    let at = clause(definition, 'CONSTRAINT');
+    while (at >= 0) {
+      const named = definition[at + 1];
+      if (named?.value === name) {
+        if (newName !== undefined) {
+          return sql.slice(0, named.offset - 1) + quoteName(newName) + sql.slice(definition[at + 2].offset - 1);
+        }
+        if (at !== 0 || !['CHECK', 'FOREIGN'].some(kind => keyword(definition[2], kind))) return sql;
+        const previous = definitions[index - 1]?.at(-1);
+        const start = previous ? tokens[tokens.indexOf(previous) + 1].offset - 1 : definition[0].offset - 1;
+        const next = definitions[index + 1]?.[0];
+        const end = !previous && next ? next.offset - 1 : tokens[tokens.indexOf(definition.at(-1)) + 1].offset - 1;
+        return sql.slice(0, start) + sql.slice(end);
+      }
+      at = clause(definition, 'CONSTRAINT', at + 2);
+    }
+  }
+  return sql;
 }
 
 export function hasExplicitNotNull(sql, column) {

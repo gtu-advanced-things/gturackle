@@ -8,9 +8,11 @@ import { anonymousProgram, programArguments, programCommand, programDefinition, 
 import { triggerCommand, triggerDefinition, triggerPrivileges, triggerViews, Triggers } from './triggers.js';
 import { materializedCommand, materializedDefinition, materializedPrivileges, materializedViews, MaterializedViews } from './materialized.js';
 import { queryLock, transactionMode } from './transaction-sql.js';
-import { constraintMetadata, defaultOnNullColumns, hasExplicitNotNull, replaceColumnDefinition, withoutIdentity, withoutReferences } from './constraints.js';
+import { appendTableConstraint, constraintMetadata, defaultOnNullColumns, editNamedConstraint, hasExplicitNotNull,
+  replaceColumnDefinition, validateAddedConstraint, withoutIdentity, withoutReferences } from './constraints.js';
 import { OracleError, fail } from './errors.js';
 import { instanceCatalog, instanceViews, systemCommand } from './instance.js';
+import { commentPlan, commentsCatalog, commentsDefinition, commentsViews, removeComments, saveComment } from './comments.js';
 import { arithmeticResult, compareDecimal, decimal, decimalArithmetic, exactOutput, fitNumber, isPackedNumber,
   numberLiteral, scaleTo } from './number.js';
 import { clockTimestamp, comparableTimestamp, extractTimestamp, fitTimestamp, formatTimestamp, isTimestamp, isTimestampType, parseTimestamp, supportsTimestampMask, timestampAtZone, timestampType, timestampWall, zoneMinutes } from './timestamps.js';
@@ -22,7 +24,7 @@ import {
   symbol, tokenize, translate, validateQuery, withoutAlias
 } from './sql.js';
 
-const ddl = new Set(['CREATE', 'ALTER', 'DROP', 'TRUNCATE']);
+const ddl = new Set(['CREATE', 'ALTER', 'DROP', 'TRUNCATE', 'COMMENT']);
 const dml = new Set(['INSERT', 'UPDATE', 'DELETE']);
 const noResult = count => ({ count, columns: [], rows: [] });
 const applicationInfoFields = new Map([
@@ -97,9 +99,10 @@ function restrictedDictionary(name) {
   return name.startsWith('DBA_') || ['V$PWFILE_USERS', 'V$PARAMETER', 'V$SYSTEM_PARAMETER', 'V$INSTANCE'].includes(name);
 }
 
-const instancePhysical = new Map([...instanceCatalog].map(([logical, physical]) => [physical, logical]));
-const catalogName = name => instancePhysical.get(name)
-  ?? (isDictionary(name) && !instanceCatalog.has(name) ? name : null);
+const catalogAliases = new Map([...instanceCatalog, ...commentsCatalog]);
+const catalogPhysicalNames = new Map([...catalogAliases].map(([logical, physical]) => [physical, logical]));
+const catalogName = name => catalogPhysicalNames.get(name)
+  ?? (isDictionary(name) && !catalogAliases.has(name) ? name : null);
 
 function enclosingView(source) {
   const nested = source && /^ORA_LITE_VCTE_([0-9A-F]+)_\d+$/.exec(source);
@@ -390,6 +393,7 @@ function ctasType(info, expression) {
 function translateDdl(tokens, session) {
   const user = session.schema;
   const [command, target] = tokens;
+  if (keyword(command, 'COMMENT')) return { comment: commentPlan(tokens, session) };
   if (keyword(command, 'CREATE') && keyword(target, 'TABLE')) {
     const table = session.resolve(tokens, 2);
     const as = topKeyword(tokens, 'AS', table.end);
@@ -475,11 +479,14 @@ function translateDdl(tokens, session) {
     if (keyword(target, 'TABLE') && session.materialized.find(object.unquoted)) {
       fail(12083, `must use DROP MATERIALIZED VIEW to drop "${object.owner}"."${object.logical}"`);
     }
-    const purge = keyword(target, 'TABLE') && keyword(tokens[object.end], 'PURGE');
-    if (object.end + Number(purge) !== tokens.length) fail(933);
+    const isTable = keyword(target, 'TABLE');
+    const cascade = isTable && keyword(tokens[object.end], 'CASCADE') && keyword(tokens[object.end + 1], 'CONSTRAINTS');
+    const end = object.end + (cascade ? 2 : 0);
+    const purge = isTable && keyword(tokens[end], 'PURGE');
+    if (end + Number(purge) !== tokens.length) fail(933);
     session.allowDdl(object, 'DROP', target.value);
     return { statement: `DROP ${target.value} ${object.name}`, removeGrants: keyword(target, 'INDEX') ? undefined : object,
-      reference: keyword(target, 'TABLE') ? { table: object.unquoted, code: 2449 } : undefined };
+      reference: isTable ? { table: object.unquoted, code: 2449, cascade } : undefined };
   }
   if (keyword(command, 'TRUNCATE') && keyword(target, 'TABLE')) {
     const table = session.resolve(tokens, 2);
@@ -513,6 +520,13 @@ function translateDdl(tokens, session) {
       const wrapped = symbol(rest[0], '(');
       if (wrapped && !symbol(rest.at(-1), ')')) fail(907);
       const fields = wrapped ? rest.slice(1, -1) : rest;
+      if (keyword(fields[0], 'CONSTRAINT') && ['CHECK', 'FOREIGN'].some(kind => keyword(fields[2], kind))) {
+        const name = schemaName(fields[1]);
+        const check = keyword(fields[2], 'CHECK');
+        validateAddedConstraint(fields, check);
+        const parsed = check ? fields : session.rewriteReferences(fields, table.owner);
+        return { constraint: { table, name, add: translate(parsed, user), check } };
+      }
       const definitions = splitTopLevel(session.rewriteReferences(fields, table.owner));
       if (!wrapped && definitions.length !== 1) fail(933);
       const identity = { id: session.sequences.nextId(), owner: table.owner, table: table.logical };
@@ -534,12 +548,18 @@ function translateDdl(tokens, session) {
       return { statement: `ALTER TABLE ${table.name} DROP COLUMN ${quoteName(column)}`,
         dropIdentity: { table, column } };
     }
+    if (keyword(option, 'DROP') && keyword(rest[0], 'CONSTRAINT') && rest.length === 2) {
+      return { constraint: { table, name: schemaName(rest[1]) } };
+    }
+    if (keyword(option, 'RENAME') && keyword(rest[0], 'CONSTRAINT') && keyword(rest[2], 'TO') && rest.length === 4) {
+      return { constraint: { table, name: schemaName(rest[1]), newName: schemaName(rest[3]) } };
+    }
     if (keyword(option, 'RENAME') && keyword(rest[0], 'TO') && rest.length === 2) {
       const logical = schemaName(rest[1]);
-      if (isDictionary(logical) && (!instanceCatalog.has(logical) || table.owner === 'SYS')) fail(1031);
+      if (isDictionary(logical) && (!catalogAliases.has(logical) || table.owner === 'SYS')) fail(1031);
       if (session.synonyms.find(table.owner, logical) || session.sequences.find(table.owner, logical) || session.program(table.owner, logical)) fail(955);
-      const newName = quoteName(session.security.physical(table.owner, logical));
-      return { statement: `ALTER TABLE ${table.name} RENAME TO ${newName}`, renameGrants: { table, logical } };
+      const physical = session.security.physical(table.owner, logical);
+      return { statement: `ALTER TABLE ${table.name} RENAME TO ${quoteName(physical)}`, renameGrants: { table, logical, physical } };
     }
     if (keyword(option, 'RENAME') && keyword(rest[0], 'COLUMN') && keyword(rest[2], 'TO') && rest.length === 4) {
       const oldName = schemaName(rest[1]);
@@ -734,10 +754,11 @@ function mapSQLite(error, verb, user) {
 }
 
 const banner = 'Oracle Database 21c Enterprise Edition Release 21.0.0.0.0 - Production';
-const physicalDictionary = dictionaryViews.map(name => instanceCatalog.get(name) ?? name);
+const physicalDictionary = dictionaryViews.map(name => catalogAliases.get(name) ?? name);
 const physicalObjects = [...physicalDictionary, ...securityTables, 'ORA_LITE_CONSTRAINT_INFO', 'ORA_LITE_RELATIONS'];
 const visibleObjects = `name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND UPPER(name) NOT IN (${physicalObjects.map(quoteString).join(', ')})`;
 const catalogViews = {
+  ...commentsViews,
   TABLES: {
     fields: "NAME AS TABLE_NAME, 'USERS' AS TABLESPACE_NAME, 'VALID' AS STATUS, NULL AS NUM_ROWS, 'N' AS TEMPORARY",
     source: "FROM ORA_LITE_RELATIONS s WHERE type='table'"
@@ -778,12 +799,12 @@ const declarations = `
     UNION ALL SELECT NULL,OWNER,NAME,'materialized view',NULL,NULL,NULL FROM ORA_LITE_MVIEWS
     UNION ALL SELECT NULL,OWNER,NAME,'trigger',NULL,NULL,NULL FROM ORA_LITE_TRIGGERS;
   ${Object.entries(catalogViews).map(([name, { fields, source }]) => `
-    CREATE VIEW USER_${name} AS SELECT ${fields} ${source} AND s.OWNER=ORA_LITE_USER();
-    CREATE VIEW ALL_${name} AS SELECT s.OWNER, ${fields} ${source} AND CASE s.type WHEN 'synonym' THEN ORA_LITE_SYNONYM_VISIBLE(s.OWNER,s.NAME)
+    CREATE VIEW ${catalogAliases.get('USER_' + name) ?? 'USER_' + name} AS SELECT ${fields} ${source} AND s.OWNER=ORA_LITE_USER();
+    CREATE VIEW ${catalogAliases.get('ALL_' + name) ?? 'ALL_' + name} AS SELECT s.OWNER, ${fields} ${source} AND ${name === 'MVIEW_COMMENTS' ? 'ORA_LITE_VISIBLE(s.OWNER,s.NAME)' : `CASE s.type WHEN 'synonym' THEN ORA_LITE_SYNONYM_VISIBLE(s.OWNER,s.NAME)
       WHEN 'sequence' THEN ORA_LITE_SEQ_VISIBLE(s.OWNER,s.NAME)
       WHEN 'function' THEN ORA_LITE_PROGRAM_VISIBLE(s.OWNER,s.NAME)
-      WHEN 'procedure' THEN ORA_LITE_PROGRAM_VISIBLE(s.OWNER,s.NAME) ELSE ORA_LITE_VISIBLE(s.OWNER,s.NAME) END;
-    CREATE VIEW DBA_${name} AS SELECT s.OWNER, ${fields} ${source};`).join(' ')}
+      WHEN 'procedure' THEN ORA_LITE_PROGRAM_VISIBLE(s.OWNER,s.NAME) ELSE ORA_LITE_VISIBLE(s.OWNER,s.NAME) END`};
+    CREATE VIEW ${catalogAliases.get('DBA_' + name) ?? 'DBA_' + name} AS SELECT s.OWNER, ${fields} ${source};`).join(' ')}
   CREATE VIEW USER_VIEWS AS
     SELECT NAME AS VIEW_NAME, 'N' AS EDITIONING_VIEW, 'N' AS READ_ONLY,
            'DEFINER' AS BEQUEATH FROM ORA_LITE_RELATIONS WHERE type='view' AND OWNER=ORA_LITE_USER();
@@ -861,20 +882,21 @@ export class Database {
       this.security = new Security(this.connection, bootstrap);
       this.synonyms = new Synonyms(this.connection, this.security);
       this.sequences = new Sequences(this.connection, this.security);
-      this.connection.exec(programDefinition + materializedDefinition + triggerDefinition);
+      this.connection.exec(programDefinition + materializedDefinition + triggerDefinition + commentsDefinition);
       this.registerFunctions();
       this.connection.aggregate('ORA_LITE_SUM', decimalAggregate(false));
       this.connection.aggregate('ORA_LITE_AVG', decimalAggregate(true));
       const version = this.connection.prepare('PRAGMA user_version').get().user_version;
-      if (version < 11) {
+      if (version < 12) {
         const views = new Set(this.connection.prepare("SELECT name FROM main.sqlite_schema WHERE type = 'view'")
           .all().map(view => view.name));
         const reset = ['ORA_LITE_RELATIONS', 'ORA_LITE_CONSTRAINT_INFO', ...physicalDictionary].reverse().filter(name => views.has(name))
           .map(name => `DROP VIEW ${quoteName(name)};`).join(' ');
         this.security.atomic(() => {
-          this.connection.exec(reset + declarations + ' PRAGMA user_version=11;');
+          this.connection.exec(reset + declarations + ' PRAGMA user_version=12;');
           for (const privilege of [...(version < 7 ? synonymPrivileges : []), ...(version < 8 ? sequencePrivileges : []), ...(version < 9 ? programPrivileges : []),
-            ...(version < 10 ? [...materializedPrivileges, ...triggerPrivileges] : []), 'ALTER SYSTEM', 'RESTRICTED SESSION']) {
+            ...(version < 10 ? [...materializedPrivileges, ...triggerPrivileges] : []),
+            ...(version < 11 ? ['ALTER SYSTEM', 'RESTRICTED SESSION'] : []), 'COMMENT ANY TABLE']) {
             this.security.run("INSERT OR IGNORE INTO ORA_LITE_SYSTEM_GRANTS VALUES ('DBA',?,1)", privilege);
           }
           if (this.security.account(this.security.bootstrap)) {
@@ -1323,6 +1345,8 @@ class Session {
   }
 
   runDdl(plan) {
+    if (plan.comment) return saveComment(this.security, plan.comment);
+    if (plan.constraint) return this.alterConstraint(plan.constraint);
     if (plan.triggerTable) return this.triggers.changeTable(plan.triggerTable, plan.enabled);
     if (plan.tableAs) return this.createTableAs(plan.tableAs);
     if (plan.alterIdentity) {
@@ -1363,10 +1387,11 @@ class Session {
         SELECT 1 FROM main.sqlite_schema s JOIN pragma_foreign_key_list(s.name) f
         WHERE s.type='table' AND f."table" = ? COLLATE NOCASE AND s.name <> ? COLLATE NOCASE LIMIT 1
       `).get(name, name);
-      if (reference) fail(plan.reference.code);
+      if (reference && !plan.reference.cascade) fail(plan.reference.code);
     }
     if (plan.statement) {
       this.security.atomic(() => {
+        if (plan.reference?.cascade) this.removeReferences(plan.reference.table, () => true);
         const previous = this.triggers.suppressed;
         this.triggers.suppressed ||= Boolean(plan.truncate);
         const altered = plan.dropIdentity?.table ?? plan.renameIdentity?.table ?? plan.renameGrants?.table;
@@ -1380,12 +1405,15 @@ class Session {
         if (plan.dropIdentity) {
           const { table, column } = plan.dropIdentity;
           this.sequences.removeIdentity(table.owner, table.logical, column);
+          this.security.run('DELETE FROM ORA_LITE_COMMENTS WHERE RELATION=? AND COL=?', table.unquoted, column);
         }
         if (plan.renameIdentity) {
           const { table, oldName, newName } = plan.renameIdentity;
           this.sequences.renameIdentity(table.owner, table.logical, newName, oldName);
+          this.security.run('UPDATE ORA_LITE_COMMENTS SET COL=? WHERE RELATION=? AND COL=?', newName, table.unquoted, oldName);
         }
         if (plan.removeGrants) {
+          removeComments(this.security, plan.removeGrants.unquoted);
           this.materialized.invalidate(plan.removeGrants.unquoted);
           this.triggers.removed(plan.removeGrants.unquoted);
           this.sequences.removeIdentity(plan.removeGrants.owner, plan.removeGrants.logical);
@@ -1395,7 +1423,8 @@ class Session {
           this.refreshSynonymViews();
         }
         if (plan.renameGrants) {
-          const { table, logical } = plan.renameGrants;
+          const { table, logical, physical } = plan.renameGrants;
+          this.security.run('UPDATE ORA_LITE_COMMENTS SET RELATION=? WHERE RELATION=?', physical, table.unquoted);
           this.sequences.renameIdentity(table.owner, table.logical, logical);
           this.triggers.rename(table, logical);
           this.materialized.invalidate(table.unquoted);
@@ -1411,7 +1440,10 @@ class Session {
       if (plan.identity) this.sequences.createIdentity(plan.identity);
       if (plan.alteredTable) this.triggers.removeNative(plan.alteredTable);
       for (const statement of plan.statements) this.connection.prepare(statement).run();
-      if (plan.view?.replace) this.triggers.removed(plan.view.unquoted);
+      if (plan.view?.replace) {
+        this.triggers.removed(plan.view.unquoted);
+        removeComments(this.security, plan.view.unquoted);
+      }
       if (plan.addIdentity) {
         const { table, identity, definition } = plan.addIdentity;
         this.connection.exec(`UPDATE ${table.name} SET ${quoteName(identity.column)} = ${identity.value}`);
@@ -1476,8 +1508,8 @@ class Session {
 
   directRelation(owner, logical) {
     const catalog = isDictionary(logical) && owner === 'SYS';
-    if (isDictionary(logical) && !catalog && !instanceCatalog.has(logical)) return null;
-    const unquoted = catalog ? instanceCatalog.get(logical) ?? logical : this.security.physical(owner, logical);
+    if (isDictionary(logical) && !catalog && !catalogAliases.has(logical)) return null;
+    const unquoted = catalog ? catalogAliases.get(logical) ?? logical : this.security.physical(owner, logical);
     const relation = this.relation(unquoted);
     return relation ? { ...relation, name: quoteName(unquoted), unquoted, owner, logical, catalog } : null;
   }
@@ -1539,7 +1571,7 @@ class Session {
     const first = schemaName(tokens[index]);
     const qualified = symbol(tokens[index + 1], '.');
     const logical = qualified ? schemaName(tokens[index + 2]) : first;
-    const catalog = isDictionary(logical) && (!instanceCatalog.has(logical) || (qualified ? first : schema) === 'SYS');
+    const catalog = isDictionary(logical) && (!catalogAliases.has(logical) || (qualified ? first : schema) === 'SYS');
     const owner = qualified ? first : catalog ? 'SYS' : schema;
     const end = index + (qualified ? 3 : 1);
     if (follow) {
@@ -1550,7 +1582,7 @@ class Session {
     }
     if (catalog && !dictionary) fail(1031);
     if (catalog && owner !== 'SYS' || !this.security.account(owner)) fail(942, undefined, tokens[index].offset);
-    const unquoted = catalog ? instanceCatalog.get(logical) ?? logical : this.security.physical(owner, logical);
+    const unquoted = catalog ? catalogAliases.get(logical) ?? logical : this.security.physical(owner, logical);
     return { name: quoteName(unquoted), unquoted, owner, logical, catalog, end };
   }
 
@@ -1656,10 +1688,10 @@ class Session {
           ...(explicitAlias ? [] : [{ ...object, kind: 'identifier' }])] });
         continue;
       }
-      const catalog = isDictionary(logical) && !instanceCatalog.has(logical);
+      const catalog = isDictionary(logical) && !catalogAliases.has(logical);
       const lookupOwner = catalog && (!qualified || owner === context.user) ? 'SYS' : owner;
       const target = this.lookupRelation(lookupOwner, logical, !qualified)
-        ?? (!qualified && instanceCatalog.has(logical) ? this.directRelation('SYS', logical) : null);
+        ?? (!qualified && catalogAliases.has(logical) ? this.directRelation('SYS', logical) : null);
       if (!target) fail(942, undefined, object.offset);
       if (target.synonym) dependencies?.add(logical);
       const allowed = target.catalog ? this.dictionaryAllowed(context, target.logical, direct)
@@ -1836,6 +1868,31 @@ class Session {
     this.connection.prepare('SELECT name FROM pragma_table_info(?)').all(name);
   }
 
+  alterConstraint({ table, name, add, check, newName }) {
+    const row = this.security.get("SELECT name,sql,rootpage FROM main.sqlite_schema WHERE name=? AND type='table'", table.unquoted);
+    if (!row) fail(942);
+    if (!add) {
+      const existing = JSON.parse(constraintMetadata(row.sql, row.rootpage)).find(constraint => constraint.name === name);
+      if (!existing) fail(newName === undefined ? 2443 : 23292);
+      if (existing.generated || (newName === undefined && !['C', 'R'].includes(existing.type))) fail(1735);
+    }
+    const requested = add ? name : newName;
+    if (requested && this.security.get('SELECT 1 FROM ORA_LITE_CONSTRAINT_INFO WHERE OWNER=? AND CONSTRAINT_NAME=?',
+      table.owner, requested)) fail(2264);
+    const replacement = add ? appendTableConstraint(row.sql, add) : editNamedConstraint(row.sql, name, newName);
+    this.security.atomic(() => {
+      this.writeTableSql([{ ...row, replacement }], 1735);
+      if (add && check) {
+        if (this.security.get("SELECT 1 FROM pragma_integrity_check(?) WHERE integrity_check<>'ok'", row.name)) fail(2293);
+      } else if (add) {
+        this.validateForeignKeys(row.name);
+        if (this.security.get('SELECT 1 FROM pragma_foreign_key_check(?)', row.name)) fail(2298);
+      } else {
+        this.connection.prepare('SELECT name FROM pragma_table_info(?)').all(row.name);
+      }
+    });
+  }
+
   writeTableSql(changes, code) {
     if (!changes.length) return;
     // Removing a foreign key only changes the table's SQL definition. Keep
@@ -1893,6 +1950,7 @@ class Session {
     for (const { BASE } of triggers) this.triggers.removeNative(BASE);
     this.security.run('DELETE FROM ORA_LITE_TRIGGERS WHERE OWNER=? OR BASE_OWNER=?', owner, owner);
     for (const { BASE } of triggers) this.triggers.installNative(BASE);
+    for (const { name } of owned) removeComments(this.security, name);
     for (const { name } of owned.filter(row => row.type === 'view')) this.connection.exec(`DROP VIEW ${quoteName(name)}`);
     const tables = owned.filter(row => row.type === 'table');
     for (const { name } of tables) this.removeReferences(name, () => true);

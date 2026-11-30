@@ -20,7 +20,7 @@
     * { box-sizing: border-box; }
     body { margin: 0; background: var(--page); color: var(--text); line-height: 1.55; }
     a { color: var(--accent); text-underline-offset: 0.22em; }
-    :is(a, pre):focus-visible { outline: 2px solid #126a58; outline-offset: 4px; }
+    :is(a, pre, summary):focus-visible { outline: 2px solid #126a58; outline-offset: 4px; }
     .wrap { width: min(66rem, 100% - 3rem); margin-inline: auto; }
     .site-header { border-bottom: 1px solid var(--line); }
     .site-header .wrap { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.6rem 1.25rem; min-height: 4.5rem; padding-block: 0.75rem; }
@@ -34,6 +34,29 @@
     .license-text p + p { margin-top: 0.85rem; }
     .copyright { font-weight: 650; }
     .purpose { margin-top: 1.4rem; max-width: 63ch; color: var(--muted); }
+    .education { margin-top: 2.5rem; }
+    .education-card {
+      display: grid; grid-template-columns: minmax(9rem, 14rem) minmax(0, 1fr);
+      align-items: center; gap: clamp(1.5rem, 4vw, 3.5rem); margin: 0;
+      padding: clamp(1.25rem, 4vw, 2.75rem); border-radius: 0.8rem; color: #f7faf4;
+      background: radial-gradient(ellipse at left top, #264f43, #142a24 66%);
+    }
+    .education-pie {
+      width: min(100%, 14rem); aspect-ratio: 1; border-radius: 50%; margin-inline: auto;
+      background: conic-gradient(#a5dbbb 0 79.6%, #142a24 79.6% 80%, #edbc82 80% 99.6%, #142a24 99.6%);
+      box-shadow: 0 0 0 0.5rem #ffffff15, 0 0.8rem 1.8rem #00000032;
+    }
+    .education-score { font-size: clamp(2.7rem, 8vw, 5rem); font-weight: 780; line-height: 1; margin-block: 0.55rem; letter-spacing: -0.065em; }
+    .education-card p:not(.education-score) { max-width: 52ch; color: #dceee4; }
+    .education-legend { display: flex; flex-wrap: wrap; gap: 0.35rem 1.3rem; padding: 0; margin: 1rem 0 0; list-style: none; }
+    .education-legend li::before { display: inline-block; width: 0.7rem; aspect-ratio: 1; border-radius: 50%; margin-inline-end: 0.45rem; background: #a5dbbb; content: ''; }
+    .education-legend li:last-child::before { background: #edbc82; }
+    .education details { margin-top: 0.65rem; padding: 0.65rem 0.85rem; border: 1px solid var(--line); border-radius: 0.4rem; background: #fffefa; }
+    .education summary { cursor: pointer; font-weight: 700; color: var(--accent); }
+    .rubric { display: grid; grid-template-columns: 2fr 1fr; gap: 0.5rem 2rem; }
+    .rubric h3 { margin: 0.85rem 0 0; font-size: 1rem; }
+    .rubric ul { margin: 0.45rem 0 0.6rem; padding-inline-start: 1.15rem; }
+    .rubric li { margin-block: 0.25rem; }
     .parity, .setup { margin-top: 2.5rem; border-top: 1px solid var(--line); padding-top: 1.5rem; }
     .parity p, .setup p { margin-top: 0.65rem; }
     .table-wrap { margin-top: 1.2rem; border: 1px solid var(--line); border-radius: 0.35rem; overflow: hidden; }
@@ -55,6 +78,8 @@
       .wrap { width: calc(100% - 2rem); }
       th, td { padding: 0.55rem 0.55rem; }
       thead .status-heading { width: 1%; }
+      .education-card, .rubric { grid-template-columns: 1fr; }
+      .education-pie { width: min(60vw, 11rem); }
     }
   </style>
 </head>
@@ -64,6 +89,7 @@
       <a class="brand" href="./">gturackle</a>
       <nav aria-label="Project navigation">
         <a href="#license">License</a>
+        <a href="#education-parity">Education coverage</a>
         <a href="#feature-parity">Feature parity</a>
         <a href="#quick-start">Quick start</a>
         <a href="https://github.com/gtu-advanced-things/gturackle">GitHub repository</a>
@@ -81,10 +107,64 @@
       </div>
     </section>
     <p class="purpose">gturackle is a JavaScript Oracle SQL compatibility project for Georgian Technical University research and education. It runs on Node.js and stores data in one SQLite file with one active Oracle Net client.</p>
+    <section class="education" id="education-parity" aria-labelledby="education-title">
+      <figure class="education-card">
+        <div class="education-pie" aria-hidden="true"></div>
+        <figcaption>
+          <h2 id="education-title">Oracle SQL classroom coverage</h2>
+          <p class="education-score">80%</p>
+          <p>Verified for 20 of 25 equally weighted teaching topics. Each checked topic specifies the exercises that the project has tested. The checklist covers introductory through intermediate SQL and PL/SQL.</p>
+          <ul class="education-legend">
+            <li>20 verified</li>
+            <li>5 pending</li>
+          </ul>
+        </figcaption>
+      </figure>
+      <details>
+        <summary>See the 25 teaching topics</summary>
+        <div class="rubric">
+          <div>
+            <h3>Verified classroom exercises</h3>
+            <ul id="education-checked">
+              <li>Filtering, projection, and ordering with nulls</li>
+              <li>Bind variables, pagination, and ties</li>
+              <li>Arithmetic, comparisons, and null handling</li>
+              <li>Dates and fixed-offset timestamps</li>
+              <li>Common string and numeric functions</li>
+              <li>ANSI joins and basic legacy outer joins</li>
+              <li>Aggregates, grouping, and <code>HAVING</code></li>
+              <li>Scalar subqueries and nonrecursive CTEs</li>
+              <li>Set operations with explicit projections</li>
+              <li>Table keys and named check and foreign-key maintenance</li>
+              <li>Inserting, updating, and deleting rows</li>
+              <li>Local <code>MERGE</code> and multi-table inserts</li>
+              <li>Views and complete-refresh materialized views</li>
+              <li>Table and column comments in the data dictionary</li>
+              <li>Sequences and identity columns</li>
+              <li>Users, roles, and basic privilege grants</li>
+              <li>Transactions, rollback, and savepoints</li>
+              <li>Standalone PL/SQL procedures, functions, and exceptions</li>
+              <li>Row and statement triggers for auditing</li>
+              <li>Storing and reading large objects</li>
+            </ul>
+          </div>
+          <div>
+            <h3>Pending classroom exercises</h3>
+            <ul id="education-pending">
+              <li>Parent-child traversal with <code>CONNECT BY</code></li>
+              <li>Recursive subquery factoring</li>
+              <li><code>PIVOT</code> and <code>UNPIVOT</code></li>
+              <li>PL/SQL packages and explicit cursors</li>
+              <li>Native JSON columns and queries</li>
+            </ul>
+          </div>
+        </div>
+      </details>
+    </section>
     <section class="parity" aria-labelledby="feature-parity">
       <h2 id="feature-parity">Feature parity with Oracle Database 21c</h2>
       <p><strong>Checked</strong> means the project verified the behavior as described. <strong>Unchecked</strong> marks gaps, partial coverage, or behavior awaiting verification. Live database comparisons used Oracle Database 21.3 Express Edition.</p>
-      <p>The SQL comparison covers 301 cases, including 33 common student mistakes. Run the classroom error suite locally with <code>npm run test:student-sql</code>.</p>
+      <p>The SQL comparison covers 337 cases, including 33 common student mistakes. Run the classroom error suite locally with <code>npm run test:student-sql</code>.</p>
       <p><a href="https://github.com/gtu-advanced-things/gturackle/blob/main/PARITY.md">Read the project’s test methods and results</a> · <a href="https://docs.oracle.com/en/database/oracle/oracle-database/21/dblic/Licensing-Information.html">Compare Oracle 21c editions and options</a></p>
       <div class="table-wrap">
         <table aria-labelledby="feature-parity">
@@ -418,6 +498,18 @@
               <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
+              <th scope="row">Add and drop named table-level checks and foreign keys, rename named constraints, and validate existing rows</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row"><code>DROP TABLE CASCADE CONSTRAINTS</code> removes dependent foreign keys and preserves child data</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row"><code>COMMENT ON</code> for tables, columns, views, and materialized views, with dictionary visibility</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
               <th scope="row">Bound DML and basic array DML</th>
               <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
@@ -430,7 +522,7 @@
               <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
             </tr>
             <tr>
-              <th scope="row">Storage clauses and the full range of <code>ALTER TABLE</code> operations</th>
+              <th scope="row">Storage clauses, adding or dropping primary and unique keys, and the full range of <code>ALTER TABLE</code> operations</th>
               <td><span class="status unchecked"><span aria-hidden="true">☐</span> Unchecked</span></td>
             </tr>
           </tbody>

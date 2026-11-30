@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync, timingSafeEqual } from 'node:crypto';
 import { fail } from './errors.js';
 import { InstanceSettings } from './instance.js';
+import { commentsTable } from './comments.js';
 import { triggerPrivileges, triggerTable } from './triggers.js';
 import { materializedPrivileges, materializedTables } from './materialized.js';
 import { programPrivileges, programTable } from './plsql.js';
@@ -16,14 +17,14 @@ const columnPrivileges = new Set(['INSERT', 'UPDATE', 'REFERENCES']);
 const systems = new Set([
   'CREATE SESSION', 'ALTER SESSION', 'ALTER SYSTEM', 'RESTRICTED SESSION', ...ownerPrivileges, 'CREATE USER', 'ALTER USER', 'DROP USER',
   'CREATE ROLE', 'ALTER ANY ROLE', 'DROP ANY ROLE', 'GRANT ANY PRIVILEGE', 'GRANT ANY ROLE', 'GRANT ANY OBJECT PRIVILEGE',
-  'SELECT ANY DICTIONARY', 'UNLIMITED TABLESPACE', 'CREATE ANY TABLE', 'CREATE ANY VIEW',
+  'SELECT ANY DICTIONARY', 'UNLIMITED TABLESPACE', 'CREATE ANY TABLE', 'CREATE ANY VIEW', 'COMMENT ANY TABLE',
   'ALTER ANY TABLE', 'DROP ANY TABLE', 'DROP ANY VIEW', 'CREATE ANY INDEX', 'DROP ANY INDEX',
   'SELECT ANY TABLE', 'READ ANY TABLE', 'INSERT ANY TABLE', 'UPDATE ANY TABLE', 'DELETE ANY TABLE', ...synonymPrivileges, ...sequencePrivileges, ...programPrivileges, ...materializedPrivileges, ...triggerPrivileges
 ]);
 const encodeName = value => Buffer.from(value).toString('hex').toUpperCase();
 const decodeName = value => Buffer.from(value, 'hex').toString();
 const tableNames = 'ORA_LITE_USERS ORA_LITE_ROLES ORA_LITE_ROLE_GRANTS ORA_LITE_SYSTEM_GRANTS ORA_LITE_OBJECT_GRANTS ORA_LITE_SECURITY'.split(' ');
-export const securityTables = new Set([...tableNames, ...synonymTables, ...sequenceTables, ...materializedTables, programTable, triggerTable]);
+export const securityTables = new Set([...tableNames, ...synonymTables, ...sequenceTables, ...materializedTables, commentsTable, programTable, triggerTable]);
 
 const definitions = `
   CREATE TABLE IF NOT EXISTS ORA_LITE_SECURITY (NAME TEXT PRIMARY KEY, VALUE TEXT NOT NULL);
