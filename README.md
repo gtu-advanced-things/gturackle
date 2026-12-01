@@ -6,9 +6,9 @@ It accepts one TCP client at a time across both listeners. Every new connection 
 
 ## Student installation
 
-The per-user installers for Windows and Linux include Node.js. The web guides give the one-line commands and the full CLI reference. [English](https://gtu-advanced-things.github.io/gturackle/cli.html), [ქართული](https://gtu-advanced-things.github.io/gturackle/cli-ka.html), [Русский](https://gtu-advanced-things.github.io/gturackle/cli-ru.html)
+The Windows installer runs as Administrator and installs for all users. The Linux installer runs per user. Both include Node.js. The web guides give the one-line commands and the full CLI reference. [English](https://gtu-advanced-things.github.io/gturackle/cli.html), [ქართული](https://gtu-advanced-things.github.io/gturackle/cli-ka.html), [Русский](https://gtu-advanced-things.github.io/gturackle/cli-ru.html)
 
-Start the local Oracle listener with `gturackle start`, or use `gturackle start --seed classroom.sql` to load an exercise on first launch. Run `gturackle credentials` in a second terminal for the initial APP password. Once the server stops, `gturackle reset` replaces the instance and replays the saved SQL. Failed replacement seeds leave the existing database in place. [Sample exercise](docs/classroom.sql)
+Use `gturackle start` to launch the local Oracle listener in the background. Interactive launches offer per-user autostart at sign-in. Add `--seed classroom.sql` to load an exercise on first launch. Run `gturackle credentials` for the initial APP password. Run `gturackle stop` before a reset, which replaces the database and replays the saved SQL. A failing replacement seed leaves the existing database in place. [Sample exercise](docs/classroom.sql)
 
 ## Run
 

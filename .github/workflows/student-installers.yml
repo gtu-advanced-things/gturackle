@@ -60,6 +60,11 @@ jobs:
           }
           $installer = 'https://raw.githubusercontent.com/gtu-advanced-things/gturackle/main/install.ps1'
           & ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing $installer).Content))
+          $installRoot = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'gturackle'
+          $machinePath = [Environment]::GetEnvironmentVariable('Path', 'Machine')
+          if (($machinePath -split ';') -notcontains (Join-Path $installRoot 'bin')) {
+              throw 'The all-users launcher is missing from the machine PATH.'
+          }
           $data = Join-Path $env:RUNNER_TEMP 'classroom data'
           $delete = Join-Path $env:RUNNER_TEMP 'delete.sql'
           $query = Join-Path $env:RUNNER_TEMP 'check.sql'
@@ -72,7 +77,22 @@ jobs:
           Run-CLI reset --data-dir $data --yes
           $result = Run-CLI sql $query --data-dir $data
           if ($result[-1] -ne '2') { throw "Unexpected query result: $result" }
+          try {
+              Run-CLI autostart on --data-dir $data --port 0
+              $linkFolder = [Environment]::GetFolderPath('Startup')
+              $link = Get-ChildItem -LiteralPath $linkFolder -Filter 'gturackle-*.lnk' |
+                  Sort-Object LastWriteTime -Descending | Select-Object -First 1
+              $shortcut = (New-Object -ComObject WScript.Shell).CreateShortcut($link.FullName)
+              $login = Start-Process -FilePath $shortcut.TargetPath -ArgumentList $shortcut.Arguments -WindowStyle Hidden -PassThru
+              if (!$login.WaitForExit(15000) -or $login.ExitCode -ne 0) { throw 'The login shortcut did not start gturackle.' }
+              if (!(Run-CLI status --data-dir $data | Select-String 'Endpoint: 127.0.0.1:')) {
+                  throw 'The login shortcut did not open the classroom listener.'
+              }
+          } finally {
+              Run-CLI stop --data-dir $data
+              Run-CLI autostart off --data-dir $data
+          }
           $nativeArch = $env:RUNNER_ARCH.ToLowerInvariant()
-          $runtime = Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA "gturackle\runtime\node-*-win-$nativeArch.exe")
+          $runtime = Get-ChildItem -Path (Join-Path $installRoot "runtime\node-*-win-$nativeArch.exe")
           & $runtime.FullName --test test/cli.test.js
           if ($LASTEXITCODE -ne 0) { throw "CLI tests exited with $LASTEXITCODE" }

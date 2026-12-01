@@ -48,6 +48,7 @@ tar -xzf "$stage/app.tar.gz" -C "$bundle" --strip-components=1 gturackle-main/sr
 cat >"$bundle/gturackle" <<LAUNCHER
 #!/bin/sh
 set -eu
+export GTURACKLE_LAUNCHER="\$0"
 bundle=\$(dirname "\$(readlink -f "\$0")")
 exec "\$bundle/../../runtime/$name" "\$bundle/src/cli.js" "\$@"
 LAUNCHER

@@ -15,12 +15,12 @@
   </nav></header>
   <main class="wrap">
     <h1>Install and use gturackle</h1>
-    <p>Set up a local Oracle-compatible database for Georgian Technical University classes. The installer runs as your user and includes Node.js. Run it again to update the CLI and server while keeping your local database.</p>
+    <p>Set up a local Oracle-compatible database for Georgian Technical University classes. Both installers include Node.js. On Windows, an administrator installs one shared copy for all users. On Linux, each user installs their own copy. Updates preserve each user’s database.</p>
 
     <section aria-labelledby="install">
       <h2 id="install">One-line installation</h2>
       <h3>Windows</h3>
-      <p>Use PowerShell on Windows 10 or 11 x64, or Windows 11 ARM64. The installer adds the CLI to your user PATH.</p>
+      <p>Open PowerShell as Administrator on Windows 10 or 11 x64, or Windows 11 ARM64. The installer writes to Program Files and adds the CLI to the machine PATH. Users can access it after signing in again.</p>
       <pre tabindex="0"><code>&amp; ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/gtu-advanced-things/gturackle/main/install.ps1').Content))</code></pre>
       <h3>Linux</h3>
       <p>Use a glibc-based x64 or ARM64 distribution with <code>curl</code>, <code>tar</code>, <code>xz</code>, and GNU coreutils. This command adds <code>~/.local/bin</code> to the current shell’s PATH. If a new terminal cannot find the CLI, use <code>~/.local/bin/gturackle</code> or add that directory to PATH.</p>
@@ -29,11 +29,12 @@
 
     <section aria-labelledby="first">
       <h2 id="first">Start a classroom database</h2>
-      <p>Save the sample SQL file in your current directory, or use an instructor’s seed file. Open a second terminal to get the password while the server is running. <a href="./classroom.sql" download>Download classroom.sql</a></p>
+      <p>Save the sample SQL file in your current directory, or use an instructor’s seed file. The server runs in the background, so you can continue in the same terminal. <a href="./classroom.sql" download>Download classroom.sql</a></p>
       <pre tabindex="0"><code>gturackle start --seed classroom.sql
 gturackle credentials</code></pre>
-      <p>In your Oracle client use user <code>APP</code>, host <code>127.0.0.1</code>, port <code>1521</code>, and service name <code>ORCLPDB1</code>. One connection is active at a time. Press Ctrl+C in the server terminal to stop it.</p>
+      <p>At interactive startup, gturackle offers to start automatically when you sign in. This setting applies to your Windows account or Linux desktop session. In a supported Oracle client, use <code>APP</code>, host <code>127.0.0.1</code>, port <code>1521</code>, and service <code>ORCLPDB1</code>. One connection is active at a time. Run <code>gturackle stop</code> to stop the server.</p>
       <p>To restore the exercise, stop the server and run <code>gturackle reset</code>. Confirm the prompt to replace the database and replay the saved SQL. The seed is stored inside the database when it is loaded, so subsequent resets can run without the original file.</p>
+      <p>When several users run gturackle at the same time on one machine, give each listener a different port with <code>--port</code>.</p>
     </section>
 
     <section aria-labelledby="reference">
@@ -41,8 +42,12 @@ gturackle credentials</code></pre>
       <dl>
         <dt><code>gturackle init [--seed FILE] [--seed-as APP|SYSTEM]</code></dt>
         <dd>Create a local database and optionally run a seed without starting the server. With no seed, the database contains the built-in accounts and dictionary.</dd>
-        <dt><code>gturackle start [--seed FILE] [--seed-as APP|SYSTEM] [--host HOST] [--port PORT]</code></dt>
-        <dd>Run the Oracle Net listener in the foreground. On first use, initialize the database and optionally apply the seed. With an existing database, start without <code>--seed</code>. The default address is <code>127.0.0.1:1521</code>. <code>--port 0</code> chooses a free port. The listener prints the bound address.</dd>
+        <dt><code>gturackle start [--seed FILE] [--seed-as APP|SYSTEM] [--host HOST] [--port PORT] [--foreground] [--autostart | --no-autostart]</code></dt>
+        <dd>Launch the Oracle Net listener in the background and print its address and log path. Initialize and optionally seed on first use. With an existing database, start without <code>--seed</code>. The default address is <code>127.0.0.1:1521</code>. <code>--port 0</code> chooses a free port. Use <code>--foreground</code> to run in the terminal and stop with Ctrl+C, <code>--autostart</code> to enable login startup without prompting, or <code>--no-autostart</code> to skip the prompt. Noninteractive starts skip the prompt by default.</dd>
+        <dt><code>gturackle stop</code></dt>
+        <dd>Shut down the listener for the selected data directory. The next sign-in still runs gturackle if login autostart is enabled.</dd>
+        <dt><code>gturackle autostart on|off|status [--host HOST] [--port PORT]</code></dt>
+        <dd>Enable, disable, or inspect per-user login startup. Use host and port options with <code>on</code> to choose the next login’s address and port. Linux login startup uses the desktop session.</dd>
         <dt><code>gturackle reset [--seed FILE | --no-seed] [--seed-as APP|SYSTEM] [--yes]</code></dt>
         <dd>Replace the database, including data, schema, accounts, and settings. Reuse the saved seed by default. <code>--seed</code> selects and saves a replacement script. <code>--no-seed</code> removes the saved seed and restores an empty classroom schema. <code>--yes</code> (or <code>-y</code>) confirms replacement for automation. A failing seed leaves the existing database in place.</dd>
         <dt><code>gturackle sql FILE|- [--as APP|SYSTEM|SYS]</code></dt>
@@ -50,7 +55,7 @@ gturackle credentials</code></pre>
         <dt><code>gturackle credentials [--user APP|SYSTEM|SYS]</code></dt>
         <dd>Print the initial password for the selected account. The default is <code>APP</code>. An <code>ALTER USER</code> password change takes effect in the database. Reset provisions the initial passwords again. Connect as <code>SYSDBA</code> when using <code>SYS</code> through an Oracle client.</dd>
         <dt><code>gturackle status</code></dt>
-        <dd>Show the database path, whether it is in use, and the saved seed while the database is stopped.</dd>
+        <dd>Show the database path, whether it is in use, the listening endpoint when running, and the saved seed when stopped.</dd>
         <dt><code>--data-dir DIR</code>, <code>--help</code>, <code>--version</code></dt>
         <dd>All commands accept a custom data directory. <code>-h</code> shows command help and <code>-v</code> shows the installed version.</dd>
       </dl>

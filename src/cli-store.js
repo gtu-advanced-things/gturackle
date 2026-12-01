@@ -18,7 +18,7 @@ export function defaultDataDir() {
 
 export function storePaths(directory) {
   return { directory, file: join(directory, 'classroom.db'), config: join(directory, 'credentials.json'),
-    lock: join(directory, 'runtime.lock') };
+    lock: join(directory, 'runtime.lock'), runtime: join(directory, 'server.json'), log: join(directory, 'server.log') };
 }
 
 export function lockStore(paths) {

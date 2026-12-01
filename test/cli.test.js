@@ -14,7 +14,8 @@ function environment(t) {
   t.after(() => rmSync(directory, { recursive: true, force: true }));
   const args = [cli, '--data-dir', join(directory, 'classroom data')];
   const run = (options, input) => {
-    const result = spawnSync(process.execPath, [...args, ...options], { input, encoding: 'utf8', timeout: 7000 });
+    const env = { ...process.env, XDG_CONFIG_HOME: join(directory, 'login settings') };
+    const result = spawnSync(process.execPath, [...args, ...options], { input, encoding: 'utf8', timeout: 12000, env });
     if (result.error) throw result.error;
     return result;
   };
@@ -88,7 +89,7 @@ test('CLI reset preserves the active database when a replacement seed fails', t 
 test('CLI excludes concurrent writes while serving and releases its lock when killed', { timeout: 20000 }, async t => {
   const { args, run, succeeds, script, sql } = environment(t);
   const source = script('first.sql', 'CREATE TABLE first_run (id NUMBER); INSERT INTO first_run VALUES (7);');
-  const service = spawn(process.execPath, [...args, 'start', '--seed', source, '--port', '0'], {
+  const service = spawn(process.execPath, [...args, 'start', '--foreground', '--no-autostart', '--seed', source, '--port', '0'], {
     stdio: ['ignore', 'pipe', 'pipe']
   });
   const finished = once(service, 'exit');
@@ -130,4 +131,31 @@ with oracledb.connect(user="APP", password=os.environ["GTURACKLE_TEST_CREDENTIAL
   assert.match(succeeds(['status']), /State: ready, stopped/);
   succeeds(['reset', '--yes']);
   assert.match(sql('SELECT id FROM first_run;'), /ID\n7/);
+});
+
+test('start detaches by default, manages login autostart, and stops cleanly', { timeout: 30000 }, t => {
+  const { run, succeeds, script, sql } = environment(t);
+  const file = script('start.sql', 'CREATE TABLE demo (id NUMBER); INSERT INTO demo VALUES (8);');
+  try {
+    const output = succeeds(['start', '--autostart', '--seed', file, '--port', '0']);
+    const endpoint = /127\.0\.0\.1:\d+\/ORCLPDB1/.exec(output)?.[0];
+    assert.ok(endpoint, output);
+    assert.match(output, /Background log:/);
+    assert.match(succeeds(['autostart', 'status']), /enabled/);
+    assert.ok(succeeds(['status']).includes(endpoint));
+    assert.match(run(['start', '--port', '0']).stderr, /Database is in use/);
+    assert.match(succeeds(['stop']), /Database server stopped/);
+    assert.match(succeeds(['stop']), /already stopped/);
+    assert.match(sql('SELECT id FROM demo;'), /ID\n8/);
+    succeeds(['start', '--no-autostart', '--port', '0']);
+    assert.match(succeeds(['autostart', 'status']), /enabled/);
+    succeeds(['stop']);
+    assert.match(succeeds(['autostart', 'off']), /disabled/);
+    succeeds(['start', '--port', '0']);
+    assert.match(succeeds(['autostart', 'status']), /disabled/);
+    succeeds(['stop']);
+  } finally {
+    run(['stop']);
+    run(['autostart', 'off']);
+  }
 });

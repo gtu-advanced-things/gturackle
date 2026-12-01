@@ -1,21 +1,27 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { parseArgs } from 'node:util';
+import { fileURLToPath } from 'node:url';
 import manifest from '../package.json' with { type: 'json' };
 import { credentials, defaultDataDir, installDatabase, loadSeed, localSession, lockStore,
   openLocalDatabase, readSeed, requireInitialized, service, storePaths } from './cli-store.js';
-import { startServer } from './server.js';
 import { decodeSql, executeScript } from './sql-script.js';
+import { runningServer, serveLocal, startInBackground, stopLocalServer } from './cli-server.js';
+import { addAutostart, autostartFile, removeAutostart } from './cli-autostart.js';
 
 const host = '127.0.0.1';
 const port = 1521;
 const users = new Set(['APP', 'SYSTEM', 'SYS']);
 const passwordFields = { APP: 'password', SYSTEM: 'systemPassword', SYS: 'sysPassword' };
+const executable = fileURLToPath(import.meta.url);
+const backgroundChild = process.env.GTURACKLE_BACKGROUND === '1' && typeof process.send === 'function';
 const commands = new Map([
   ['init', ['seed', 'seed-as']],
-  ['start', ['seed', 'seed-as', 'host', 'port']],
+  ['start', ['seed', 'seed-as', 'host', 'port', 'foreground', 'autostart', 'no-autostart']],
+  ['stop', []],
+  ['autostart', ['host', 'port']],
   ['reset', ['seed', 'seed-as', 'no-seed', 'yes']],
   ['sql', ['as']],
   ['credentials', ['user']],
@@ -25,7 +31,9 @@ const commands = new Map([
 const help = `gturackle ${manifest.version}
 
   gturackle init [--seed FILE] [--seed-as APP|SYSTEM]
-  gturackle start [--seed FILE] [--seed-as APP|SYSTEM] [--host HOST] [--port PORT]
+  gturackle start [--seed FILE] [--seed-as APP|SYSTEM] [--host HOST] [--port PORT] [--foreground] [--autostart | --no-autostart]
+  gturackle stop
+  gturackle autostart on|off|status [--host HOST] [--port PORT]
   gturackle reset [--seed FILE | --no-seed] [--seed-as APP|SYSTEM] [--yes]
   gturackle sql FILE|- [--as APP|SYSTEM|SYS]
   gturackle credentials [--user APP|SYSTEM|SYS]
@@ -33,7 +41,8 @@ const help = `gturackle ${manifest.version}
 
 All commands accept --data-dir DIR. The default is ${defaultDataDir()}.
 Use --help for this reference and --version for the installed version.
-Start listens on ${host}:${port}/${service} by default and stops with Ctrl+C.
+Start listens in the background on ${host}:${port}/${service} and offers per-user login autostart.
+Use stop to shut it down, or Ctrl+C when using --foreground.
 Reset replaces schema, data, accounts, and settings and replays the saved seed by default.
 Run SQL files with the server stopped. Use semicolons for SQL and a line containing only / between PL/SQL units.
 `;
@@ -45,7 +54,8 @@ function readCommand() {
       help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
       'data-dir': { type: 'string' }, seed: { type: 'string' }, 'seed-as': { type: 'string' },
       'no-seed': { type: 'boolean' }, yes: { type: 'boolean', short: 'y' }, as: { type: 'string' },
-      user: { type: 'string' }, host: { type: 'string' }, port: { type: 'string' }
+      user: { type: 'string' }, host: { type: 'string' }, port: { type: 'string' },
+      foreground: { type: 'boolean' }, autostart: { type: 'boolean' }, 'no-autostart': { type: 'boolean' }
     }
   });
   const [command, input] = positionals;
@@ -53,14 +63,16 @@ function readCommand() {
   if (values.help || !command) return { help: true };
   const options = commands.get(command);
   if (!options) throw new Error(`Unknown command: ${command}. Run gturackle --help.`);
-  if (positionals.length !== (command === 'sql' ? 2 : 1)) {
-    throw new Error(command === 'sql' ? 'Usage: gturackle sql FILE|- [--as APP|SYSTEM|SYS]' : `Unexpected argument: ${input}`);
-  }
+  const needsInput = command === 'sql' || command === 'autostart';
+  if (positionals.length !== (needsInput ? 2 : 1)) throw new Error(`Invalid arguments for ${command}. Run gturackle --help.`);
+  if (command === 'autostart' && !['on', 'off', 'status'].includes(input)) throw new Error('Choose autostart on, off, or status.');
+  if (command === 'autostart' && input !== 'on' && (values.host || values.port)) throw new Error('--host and --port require autostart on.');
   for (const name of Object.keys(values)) {
     if (name !== 'data-dir' && !options.includes(name)) throw new Error(`--${name} is unavailable for ${command}.`);
   }
   if (values['seed-as'] && !values.seed) throw new Error('--seed-as requires --seed FILE.');
   if (values.seed && values['no-seed']) throw new Error('Choose either --seed FILE or --no-seed.');
+  if (values.autostart && values['no-autostart']) throw new Error('Choose either --autostart or --no-autostart.');
   const seedUser = (values['seed-as'] ?? 'APP').toUpperCase();
   if (seedUser !== 'APP' && seedUser !== 'SYSTEM') throw new Error('--seed-as expects APP or SYSTEM.');
   const user = (values.as ?? values.user ?? 'APP').toUpperCase();
@@ -74,11 +86,10 @@ function readCommand() {
   };
 }
 
-async function confirmReset() {
-  if (!process.stdin.isTTY) throw new Error('Reset replaces the local database. Pass --yes to confirm.');
+async function confirm(message) {
   const prompt = createInterface({ input: process.stdin, output: process.stderr });
   try {
-    const answer = await prompt.question('Replace this database and discard its current contents? [y/N] ');
+    const answer = await prompt.question(message + ' [y/N] ');
     return /^y(?:es)?$/i.test(answer.trim());
   } finally {
     prompt.close();
@@ -98,27 +109,42 @@ function printResult({ rows, columns, count }) {
   } else console.log(`OK (${count} rows affected)`);
 }
 
-async function serve(paths, config, address, portNumber) {
-  const server = await startServer({ file: paths.file, ...config, host: address, port: portNumber, service });
-  let stop;
-  const stopping = new Promise(resolve => { stop = resolve; });
-  const signals = process.platform === 'win32' ? ['SIGINT', 'SIGTERM', 'SIGBREAK'] : ['SIGINT', 'SIGTERM'];
-  for (const signal of signals) process.once(signal, stop);
-  try {
-    const endpoint = server.address.address.includes(':') ? `[${server.address.address}]` : server.address.address;
-    console.log(`gturackle listening at ${endpoint}:${server.address.port}/${service}`);
-    console.log('Connect as APP. Use gturackle credentials to display its initial password.');
-    await stopping;
-  } finally {
-    for (const signal of signals) process.off(signal, stop);
-    await server.close();
+function replyToParent(message) {
+  if (backgroundChild && process.connected) process.send(message, () => {
+    if (process.connected) process.disconnect();
+  });
+}
+
+async function offerAutostart(options) {
+  const { paths, values } = options;
+  if (values['no-autostart'] || !values.autostart && !process.stdin.isTTY) return;
+  const file = autostartFile(paths.directory);
+  if (values.autostart || !existsSync(file) && await confirm('Start gturackle automatically when you sign in?')) {
+    addAutostart(file, executable, options);
+    console.log('Login autostart enabled for your account.');
   }
 }
 
+function announce(endpoint) {
+  console.log(`gturackle listening at ${endpoint}`);
+  console.log('Connect as APP. Use gturackle credentials to display its initial password.');
+}
+
 async function main() {
-  const { command, input, user, values, seedUser, paths, address, portNumber, ...early } = readCommand();
+  const options = readCommand();
+  const { command, input, user, values, seedUser, paths, address, portNumber, ...early } = options;
   if (early.help) return console.log(help.trimEnd());
   if (early.version) return console.log(manifest.version);
+  if (command === 'stop') {
+    const stopped = await stopLocalServer(paths);
+    return console.log(stopped ? 'Database server stopped.' : 'Database server is already stopped.');
+  }
+  if (command === 'autostart') {
+    const file = autostartFile(paths.directory);
+    if (input === 'on') addAutostart(file, executable, options);
+    if (input === 'off') removeAutostart(file);
+    return console.log(`Login autostart is ${existsSync(file) ? 'enabled' : 'disabled'}.`);
+  }
   if (command === 'credentials') {
     requireInitialized(paths);
     return console.log(credentials(paths)[passwordFields[user]]);
@@ -128,6 +154,10 @@ async function main() {
     try {
       console.log(`Database: ${paths.file}`);
       console.log(`State: ${!existsSync(paths.file) ? 'not initialized' : release ? 'ready, stopped' : 'in use'}`);
+      if (!release) {
+        const server = runningServer(paths);
+        if (server) console.log(`Endpoint: ${server.endpoint}`);
+      }
       if (!release || !existsSync(paths.file)) return;
       const seed = readSeed(paths.file);
       console.log(`Seed: ${seed ? `${seed.name} (${seed.user})` : 'none'}`);
@@ -136,9 +166,17 @@ async function main() {
       release?.();
     }
   }
+  if (command === 'start' && !values.foreground) {
+    const endpoint = await startInBackground(executable, options);
+    announce(endpoint);
+    console.log(`Background log: ${paths.log}`);
+    await offerAutostart(options);
+    return;
+  }
   const release = lockStore(paths);
   if (!release) throw new Error('Database is in use. Stop the server or wait for the other command to finish.');
   try {
+    rmSync(paths.runtime, { force: true });
     const exists = existsSync(paths.file);
     if (command === 'sql') {
       requireInitialized(paths);
@@ -148,8 +186,9 @@ async function main() {
     }
     if (exists && command === 'init') throw new Error('Database already exists. Use reset to replace it.');
     if (exists && command === 'start' && values.seed) throw new Error('Database already exists. Supply a new seed with reset.');
-    if (exists && command === 'reset' && !values.yes && !await confirmReset()) {
-      return console.log('Reset cancelled.');
+    if (exists && command === 'reset' && !values.yes) {
+      if (!process.stdin.isTTY) throw new Error('Reset replaces the local database. Pass --yes to confirm.');
+      if (!await confirm('Replace this database and discard its current contents?')) return console.log('Reset cancelled.');
     }
     const config = credentials(paths, !exists);
     if (!exists || command === 'reset') {
@@ -158,7 +197,13 @@ async function main() {
       installDatabase(paths, config, seed);
       console.log(command === 'reset' ? 'Database reset.' : 'Database initialized.');
     }
-    if (command === 'start') await serve(paths, config, address, portNumber);
+    if (command === 'start') {
+      if (!backgroundChild) await offerAutostart(options);
+      await serveLocal(paths, config, address, portNumber, endpoint => {
+        announce(endpoint);
+        replyToParent({ endpoint });
+      });
+    }
   } finally {
     release();
   }
@@ -167,6 +212,7 @@ async function main() {
 try {
   await main();
 } catch (error) {
+  replyToParent({ error: error.message });
   console.error(error.message);
   process.exitCode = 1;
 }

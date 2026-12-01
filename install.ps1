@@ -1,7 +1,12 @@
 $ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
 
 if ([Environment]::OSVersion.Platform -ne 'Win32NT') {
     throw 'This installer requires Windows.'
+}
+$principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
+if (!$principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+    throw 'Open PowerShell as Administrator to install gturackle for all users.'
 }
 $architecture = $env:PROCESSOR_ARCHITEW6432
 if (!$architecture) { $architecture = $env:PROCESSOR_ARCHITECTURE }
@@ -17,7 +22,7 @@ switch ($architecture) {
     default { throw 'gturackle supports Windows x64 and ARM64.' }
 }
 
-$root = Join-Path $env:LOCALAPPDATA 'gturackle'
+$root = Join-Path ([Environment]::GetFolderPath('ProgramFiles')) 'gturackle'
 $bin = Join-Path $root 'bin'
 $apps = Join-Path $root 'apps'
 $runtime = Join-Path $root 'runtime'
@@ -56,14 +61,22 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'The gturackle CLI could not start.' }
 
     $stagedShim = Join-Path $stage 'gturackle.cmd'
-    $command = '@echo off' + "`r`n" + ('"%~dp0..\runtime\{0}.exe" "%~dp0..\apps\{1}\src\cli.js" %*' -f $name, $id) + "`r`n"
+    $command = '@echo off' + "`r`n" + 'setlocal' + "`r`n" + 'set "GTURACKLE_LAUNCHER=%~f0"' + "`r`n" +
+        ('"%~dp0..\runtime\{0}.exe" "%~dp0..\apps\{1}\src\cli.js" %*' -f $name, $id) + "`r`n"
     [IO.File]::WriteAllText($stagedShim, $command, [Text.Encoding]::ASCII)
     Move-Item -Force -LiteralPath $stagedShim -Destination $shim
     $installed = $true
-    $userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    if (($userPath -split ';') -notcontains $bin) {
-        $newPath = if ([string]::IsNullOrEmpty($userPath)) { $bin } else { "$bin;$userPath" }
-        [Environment]::SetEnvironmentVariable('Path', $newPath, 'User')
+    $machineEnvironment = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey(
+        'SYSTEM\CurrentControlSet\Control\Session Manager\Environment', $true)
+    try {
+        $machinePath = $machineEnvironment.GetValue('Path', '', 'DoNotExpandEnvironmentNames')
+        if (($machinePath -split ';') -notcontains $bin) {
+            $newPath = if ([string]::IsNullOrEmpty($machinePath)) { $bin } else { "$bin;$machinePath" }
+            $valueKind = if ($machinePath) { $machineEnvironment.GetValueKind('Path') } else { 'ExpandString' }
+            $machineEnvironment.SetValue('Path', $newPath, $valueKind)
+        }
+    } finally {
+        $machineEnvironment.Close()
     }
     if (($env:Path -split ';') -notcontains $bin) { $env:Path = "$bin;$env:Path" }
     Write-Host "Installed gturackle at $shim"
