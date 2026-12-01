@@ -4,6 +4,12 @@ gturackle is a JavaScript Oracle SQL compatibility project for Georgian Technica
 
 It accepts one TCP client at a time across both listeners. Every new connection replaces the incumbent immediately, even if the new client has yet to authenticate. Replacement and network loss roll back uncommitted work. A clean OCI logoff commits an open transaction unless the client rolls back first.
 
+## Student installation
+
+The per-user installers for Windows and Linux include Node.js. The web guides give the one-line commands and the full CLI reference. [English](https://gtu-advanced-things.github.io/gturackle/cli.html), [ქართული](https://gtu-advanced-things.github.io/gturackle/cli-ka.html), [Русский](https://gtu-advanced-things.github.io/gturackle/cli-ru.html)
+
+Start the local Oracle listener with `gturackle start`, or use `gturackle start --seed classroom.sql` to load an exercise on first launch. Run `gturackle credentials` in a second terminal for the initial APP password. Once the server stops, `gturackle reset` replaces the instance and replays the saved SQL. Failed replacement seeds leave the existing database in place. [Sample exercise](docs/classroom.sql)
+
 ## Run
 
 Use Node.js 24.12 or later on the 24.x line, or Node.js 25.1 or later. The server uses Node's built-in SQLite module and has zero npm dependencies.

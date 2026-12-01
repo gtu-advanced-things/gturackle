@@ -1,0 +1,30 @@
+:root {
+  color-scheme: light;
+  font-family: system-ui, sans-serif;
+  line-height: 1.55;
+  color: #152420;
+  background: #f5f5ef;
+  --accent: #075747;
+  --border: #c2d0c8;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.wrap { width: min(65rem, 100% - 2rem); margin-inline: auto; }
+header { border-bottom: 1px solid var(--border); }
+nav { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; padding-block: 1.1rem; }
+nav a:first-child { margin-inline-end: auto; font-weight: 750; }
+[aria-current="page"] { font-weight: 750; text-decoration-thickness: 0.18em; }
+main { padding-block: clamp(2rem, 5vw, 4rem); }
+h1 { margin: 0; line-height: 1.12; font-size: clamp(2rem, 5vw, 3.4rem); }
+h2 { margin: 0; line-height: 1.25; font-size: clamp(1.35rem, 3vw, 2rem); }
+h3 { margin: 1.1rem 0 0.3rem; font-size: 1.05rem; }
+p { max-width: 78ch; }
+section { margin-top: 2rem; border-top: 1px solid var(--border); padding-top: 1.3rem; }
+a { color: var(--accent); text-underline-offset: 0.22em; }
+:is(a, pre):focus-visible { outline: 2px solid #126a58; outline-offset: 3px; }
+pre { padding: 0.85rem 1rem; border-radius: 0.45rem; overflow-x: auto; background: #142a24; color: #edf9f1; }
+code { font-family: ui-monospace, "Cascadia Code", Consolas, monospace; font-size: 0.9em; }
+dl { margin: 1.2rem 0 0; }
+dt { padding: 0.65rem 0 0.1rem; font-weight: 700; overflow-wrap: anywhere; }
+dd { padding-bottom: 0.65rem; margin-inline-start: 0; border-bottom: 1px solid var(--border); max-width: 78ch; }
+li { margin-bottom: 0.4rem; }

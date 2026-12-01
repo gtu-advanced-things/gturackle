@@ -690,7 +690,7 @@ function selectHint(first, second, rest, star, source) {
         || (!rest.length && (symbol(first, '+') || symbol(first, '-')) && second?.kind === 'number')) {
       return { type: 2, size: 22 };
     }
-    if (symbol(second, '(') && ['COUNT', 'SUM', 'AVG', 'EXTRACT', 'MOD', 'TO_NUMBER', 'LENGTH', 'LENGTHB', 'SIGN']
+    if (symbol(second, '(') && ['COUNT', 'SUM', 'AVG', 'EXTRACT', 'MOD', 'TO_NUMBER', 'LENGTH', 'LENGTHB', 'SIGN', 'ASCII']
         .some(name => keyword(first, name)) && symbol(rest.at(-1), ')')) return { type: 2, size: 22 };
     const temporal = timestampHint(first, second, rest);
     if (temporal) return temporal;

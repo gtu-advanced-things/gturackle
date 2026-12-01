@@ -326,6 +326,31 @@ export function scalarFunctions(numeric) {
     REPLACE: varargs(2, 3, (value, search, replacement = null) => (
       value === null || search === null ? text(value) : text(String(value).replaceAll(String(search), () => String(replacement ?? '')))
     )),
+    TRANSLATE: varargs(3, 3, (value, from, to) => {
+      const inputs = [value, from, to].map(text);
+      if (inputs.includes(null)) return null;
+      const [original, source, replacement] = inputs.map(input => Array.from(input));
+      const mapping = new Map();
+      for (const [index, character] of source.entries()) {
+        if (!mapping.has(character)) mapping.set(character, replacement[index] ?? '');
+      }
+      return original.map(character => mapping.get(character) ?? character).join('') || null;
+    }),
+    ASCII: varargs(1, 1, value => {
+      const input = text(value);
+      if (input === null) return null;
+      const first = String.fromCodePoint(input.codePointAt(0));
+      return Buffer.from(first).reduce((result, byte) => result * 256 + byte, 0);
+    }),
+    CHR: varargs(1, 1, value => {
+      if (value === null) return null;
+      const code = Math.trunc(Number(numeric(value)));
+      if (code < 0 || code > 0xffff_ffff) fail(1722);
+      const bytes = Buffer.alloc(4);
+      bytes.writeUInt32BE(code);
+      const first = Math.max(0, bytes.findIndex(byte => byte !== 0));
+      return bytes.subarray(code === 0 ? 3 : first).toString('utf8');
+    }),
     SIGN: value => value === null ? null : Math.sign(Number(numeric(value))),
     HEXTORAW: value => {
       if (value === null) return null;

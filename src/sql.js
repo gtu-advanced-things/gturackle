@@ -878,7 +878,8 @@ const functionNames = new Map([
 ]);
 for (const name of ['SUM', 'AVG', 'ADD_MONTHS', 'LAST_DAY', 'MONTHS_BETWEEN', 'NVL2', 'DECODE', 'GREATEST', 'LEAST',
   'TO_CLOB', 'TO_NCLOB', 'TO_BLOB', 'EMPTY_CLOB', 'EMPTY_BLOB',
-  'UPPER', 'LOWER', 'INITCAP', 'LENGTHB', 'LPAD', 'RPAD', 'INSTR', 'REPLACE', 'SIGN', 'HEXTORAW', 'RAWTOHEX', 'REGEXP_LIKE']) {
+  'UPPER', 'LOWER', 'INITCAP', 'LENGTHB', 'LPAD', 'RPAD', 'INSTR', 'REPLACE', 'TRANSLATE', 'ASCII', 'CHR',
+  'SIGN', 'HEXTORAW', 'RAWTOHEX', 'REGEXP_LIKE']) {
   functionNames.set(name, 'ORA_LITE_' + name);
 }
 const arithmetic = new Map([['+', 1], ['-', 1], ['||', 1], ['*', 2], ['/', 2]]);

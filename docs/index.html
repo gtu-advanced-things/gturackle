@@ -91,7 +91,7 @@
         <a href="#license">License</a>
         <a href="#education-parity">Education coverage</a>
         <a href="#feature-parity">Feature parity</a>
-        <a href="#quick-start">Quick start</a>
+        <a href="#quick-start">Install &amp; CLI</a>
         <a href="https://github.com/gtu-advanced-things/gturackle">GitHub repository</a>
       </nav>
     </div>
@@ -164,7 +164,7 @@
     <section class="parity" aria-labelledby="feature-parity">
       <h2 id="feature-parity">Feature parity with Oracle Database 21c</h2>
       <p><strong>Checked</strong> means the project verified the behavior as described. <strong>Unchecked</strong> marks gaps, partial coverage, or behavior awaiting verification. Live database comparisons used Oracle Database 21.3 Express Edition.</p>
-      <p>The SQL comparison covers 337 cases, including 33 common student mistakes. Run the classroom error suite locally with <code>npm run test:student-sql</code>.</p>
+      <p>The SQL comparison covers 344 cases, including 33 common student mistakes. Run the classroom error suite locally with <code>npm run test:student-sql</code>.</p>
       <p><a href="https://github.com/gtu-advanced-things/gturackle/blob/main/PARITY.md">Read the project’s test methods and results</a> · <a href="https://docs.oracle.com/en/database/oracle/oracle-database/21/dblic/Licensing-Information.html">Compare Oracle 21c editions and options</a></p>
       <div class="table-wrap">
         <table aria-labelledby="feature-parity">
@@ -329,6 +329,10 @@
             </tr>
             <tr>
               <th scope="row"><code>GREATEST</code>, <code>LEAST</code>, padding and search functions, and raw conversion</th>
+              <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
+            </tr>
+            <tr>
+              <th scope="row"><code>TRANSLATE</code> character mapping and deletion, <code>ASCII</code> for AL32UTF8, and <code>CHR</code> with valid non-NUL AL32UTF8 byte sequences</th>
               <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
@@ -794,13 +798,9 @@
       </div>
     </section>
     <section class="setup" aria-labelledby="quick-start">
-      <h2 id="quick-start">Quick start</h2>
-      <p>Use Node.js 24.12+ on the 24.x line, or 25.1+.</p>
-      <pre tabindex="0" aria-label="Clone and run gturackle"><code>git clone https://github.com/gtu-advanced-things/gturackle.git
-cd gturackle
-ORACLE_LITE_PASSWORD=local-dev-password npm start</code></pre>
-      <p>Connect to <code>127.0.0.1:1521/ORCLPDB1</code> as <code>APP</code>.</p>
-      <p><a href="https://github.com/gtu-advanced-things/gturackle#connect-from-python">Connect from Python</a></p>
+      <h2 id="quick-start">Install &amp; CLI</h2>
+      <p>Install gturackle with one command on Windows or Linux. The student CLI starts a local Oracle Net listener, runs SQL files, and restores exercises by replaying a saved seed.</p>
+      <p><a href="./cli.html" lang="en">English</a> · <a href="./cli-ka.html" lang="ka">ქართული</a> · <a href="./cli-ru.html" lang="ru">Русский</a></p>
     </section>
   </main>
 </body>

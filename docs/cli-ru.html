@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Установка и работа с gturackle</title>
+  <link rel="stylesheet" href="./cli.css">
+</head>
+<body>
+  <header><nav class="wrap" aria-label="Проект и языки">
+    <a href="./">gturackle</a>
+    <a href="./cli.html" lang="en">English</a>
+    <a href="./cli-ka.html" lang="ka">ქართული</a>
+    <a href="./cli-ru.html" aria-current="page" lang="ru">Русский</a>
+  </nav></header>
+  <main class="wrap">
+    <h1>Установка и работа с gturackle</h1>
+    <p>Установите локальную Oracle-совместимую базу данных для занятий в Грузинском техническом университете. Установка включает Node.js и выполняется без прав администратора. Чтобы обновить CLI и сервер, повторите команду установки. Локальная база сохранится.</p>
+
+    <section aria-labelledby="install">
+      <h2 id="install">Установка одной командой</h2>
+      <h3>Windows</h3>
+      <p>Откройте PowerShell в Windows 10 или 11 x64 либо Windows 11 ARM64. Установщик добавит команду в пользовательскую переменную <code>PATH</code>.</p>
+      <pre tabindex="0"><code>&amp; ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing 'https://raw.githubusercontent.com/gtu-advanced-things/gturackle/main/install.ps1').Content))</code></pre>
+      <h3>Linux</h3>
+      <p>Подойдёт дистрибутив на базе glibc для x64 или ARM64 с <code>curl</code>, <code>tar</code>, <code>xz</code> и GNU coreutils. Команда добавит <code>~/.local/bin</code> в <code>PATH</code> текущего терминала. Если новый терминал не находит команду, запустите её по пути <code>~/.local/bin/gturackle</code> или добавьте каталог в <code>PATH</code>.</p>
+      <pre tabindex="0"><code>( p=$(mktemp) &amp;&amp; trap 'rm -f "$p"' EXIT &amp;&amp; curl -fsSL https://raw.githubusercontent.com/gtu-advanced-things/gturackle/main/install.sh -o "$p" &amp;&amp; sh "$p" ) &amp;&amp; export PATH="$HOME/.local/bin:$PATH"</code></pre>
+    </section>
+
+    <section aria-labelledby="first">
+      <h2 id="first">Запуск учебной базы</h2>
+      <p>Сохраните пример SQL в текущем каталоге или воспользуйтесь скриптом преподавателя. После запуска сервера откройте второй терминал, чтобы получить пароль. <a href="./classroom.sql" download>Скачать classroom.sql</a></p>
+      <pre tabindex="0"><code>gturackle start --seed classroom.sql
+gturackle credentials</code></pre>
+      <p>В клиенте Oracle укажите пользователя <code>APP</code>, адрес <code>127.0.0.1</code>, порт <code>1521</code> и имя сервиса <code>ORCLPDB1</code>. Одновременно активно одно подключение. Чтобы остановить сервер, нажмите Ctrl+C в его терминале.</p>
+      <p>Чтобы вернуть упражнение в исходное состояние, остановите сервер, выполните <code>gturackle reset</code> и подтвердите действие. Команда заменит базу и заново выполнит сохранённый SQL. Исходный скрипт сохраняется в базе, поэтому при повторном сбросе файл уже не нужен.</p>
+    </section>
+
+    <section aria-labelledby="reference">
+      <h2 id="reference">Справочник CLI</h2>
+      <dl>
+        <dt><code>gturackle init [--seed FILE] [--seed-as APP|SYSTEM]</code></dt>
+        <dd>Создаёт локальную базу и при необходимости выполняет исходный SQL без запуска сервера. Без скрипта база содержит встроенные учётные записи и системный каталог.</dd>
+        <dt><code>gturackle start [--seed FILE] [--seed-as APP|SYSTEM] [--host HOST] [--port PORT]</code></dt>
+        <dd>Запускает слушатель Oracle Net в текущем терминале. При первом запуске создаёт базу и применяет указанный скрипт. Если база уже есть, запускайте без <code>--seed</code>. Адрес по умолчанию <code>127.0.0.1:1521</code>. Параметр <code>--port 0</code> выбирает свободный порт. Сервер выводит адрес в терминал.</dd>
+        <dt><code>gturackle reset [--seed FILE | --no-seed] [--seed-as APP|SYSTEM] [--yes]</code></dt>
+        <dd>Заменяет базу вместе с данными, схемами, учётными записями и настройками. По умолчанию повторно выполняет сохранённый скрипт. <code>--seed</code> указывает и сохраняет новый скрипт. <code>--no-seed</code> удаляет сохранённый скрипт и восстанавливает пустую учебную схему. <code>--yes</code> или <code>-y</code> подтверждает замену без запроса. При ошибке в исходном SQL существующая база остаётся на месте.</dd>
+        <dt><code>gturackle sql FILE|- [--as APP|SYSTEM|SYS]</code></dt>
+        <dd>Выполняет SQL-файл или читает стандартный ввод, если вместо пути указан <code>-</code>. Сначала остановите сервер. В результатах столбцы разделены табуляцией. Успешный сценарий фиксирует изменения в конце. При ошибке CLI указывает строку источника и откатывает текущие незафиксированные изменения. Ранее зафиксированные изменения и неявная фиксация DDL по правилам Oracle сохраняются.</dd>
+        <dt><code>gturackle credentials [--user APP|SYSTEM|SYS]</code></dt>
+        <dd>Показывает первоначальный пароль выбранной учётной записи. По умолчанию используется <code>APP</code>. Команда <code>ALTER USER</code> меняет пароль в базе. Сброс снова назначает первоначальные пароли. Для подключения как <code>SYS</code> через клиент Oracle выберите режим <code>SYSDBA</code>.</dd>
+        <dt><code>gturackle status</code></dt>
+        <dd>Показывает путь к базе, состояние использования и имя сохранённого скрипта, если база остановлена.</dd>
+        <dt><code>--data-dir DIR</code>, <code>--help</code>, <code>--version</code></dt>
+        <dd>Каждая команда принимает путь к каталогу данных. <code>-h</code> выводит справку, а <code>-v</code> показывает установленную версию.</dd>
+      </dl>
+    </section>
+
+    <section aria-labelledby="scripts">
+      <h2 id="scripts">SQL-файлы и локальные данные</h2>
+      <ul>
+        <li>Используйте UTF-8 или UTF-16 с BOM. Обычные SQL-команды завершайте точкой с запятой. После каждого блока PL/SQL или хранимой программы ставьте <code>/</code> на отдельной строке. CLI выполняет SQL и PL/SQL. Команды <code>SET</code>, <code>SPOOL</code> и <code>@</code> предназначены для клиента SQL*Plus.</li>
+        <li>По умолчанию исходный скрипт и SQL без запущенного сервера выполняются от имени <code>APP</code>. Если упражнению нужны пользователи или выдача прав, укажите <code>--seed-as SYSTEM</code> вместе с <code>--seed FILE</code>. Параметр <code>--as</code> выбирает учётную запись при выполнении SQL без сервера.</li>
+        <li>Каталог данных по умолчанию <code>%LOCALAPPDATA%gturackledata</code> в Windows и <code>${XDG_DATA_HOME:-~/.local/share}/gturackle/data</code> в Linux. При резервном копировании храните <code>credentials.json</code> вместе с <code>classroom.db</code>. При выходе CLI освобождает блокировку.</li>
+      </ul>
+    </section>
+  </main>
+</body>
+</html>
