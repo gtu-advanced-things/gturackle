@@ -106,7 +106,7 @@
         <p>THE SOFTWARE IS PROVIDED &quot;AS IS&quot;, WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.</p>
       </div>
     </section>
-    <p class="purpose">gturackle is a JavaScript Oracle SQL compatibility project for Georgian Technical University research and education. It runs on Node.js and stores data in one SQLite file with one active Oracle Net client.</p>
+    <p class="purpose">gturackle is a JavaScript Oracle SQL compatibility project for Georgian Technical University research and education. One listener can serve up to 32 isolated databases. Each database uses one SQLite file and supports one active Oracle Net session.</p>
     <section class="education" id="education-parity" aria-labelledby="education-title">
       <figure class="education-card">
         <div class="education-pie" aria-hidden="true"></div>
@@ -707,7 +707,7 @@
           <tbody>
             <tr class="group"><th scope="rowgroup" colspan="2">Clients</th></tr>
             <tr>
-              <th scope="row">Oracle Net/TTC password authentication, Python Thin and Oracle Instant Client 21.24, sharing one active session</th>
+              <th scope="row">Oracle Net/TTC password authentication, Python Thin and Oracle Instant Client 21.24, and routing by service name</th>
               <td><span class="status checked"><span aria-hidden="true">✓</span> Checked</span></td>
             </tr>
             <tr>
@@ -799,7 +799,7 @@
     </section>
     <section class="setup" aria-labelledby="quick-start">
       <h2 id="quick-start">Install &amp; CLI</h2>
-      <p>Install gturackle with one command on Windows or Linux. The student CLI starts a local Oracle Net listener, runs SQL files, and restores exercises by replaying a saved seed.</p>
+      <p>Install gturackle with one command on Windows or Linux. The CLI can provision separate student databases on the same port, back up a running database, restore a snapshot, or reset an exercise from its seed. Background starts supervise the worker and rotate its logs.</p>
       <p><a href="./cli.html" lang="en">English</a> · <a href="./cli-ka.html" lang="ka">ქართული</a> · <a href="./cli-ru.html" lang="ru">Русский</a></p>
     </section>
   </main>

@@ -32,9 +32,22 @@
       <p>Save the sample SQL file in your current directory, or use an instructor’s seed file. The server runs in the background, so you can continue in the same terminal. <a href="./classroom.sql" download>Download classroom.sql</a></p>
       <pre tabindex="0"><code>gturackle start --seed classroom.sql
 gturackle credentials</code></pre>
-      <p>At interactive startup, gturackle offers to start automatically when you sign in. This setting applies to your Windows account or Linux desktop session. In a supported Oracle client, use <code>APP</code>, host <code>127.0.0.1</code>, port <code>1521</code>, and service <code>ORCLPDB1</code>. One connection is active at a time. Run <code>gturackle stop</code> to stop the server.</p>
+      <p>At interactive startup, gturackle offers to start automatically when you sign in. This setting applies to your Windows account or Linux desktop session. In a supported Oracle client, use <code>APP</code>, host <code>127.0.0.1</code>, port <code>1521</code>, and service <code>ORCLPDB1</code>. One connection per database is active at a time. Run <code>gturackle stop</code> to stop the server.</p>
       <p>To restore the exercise, stop the server and run <code>gturackle reset</code>. Confirm the prompt to replace the database and replay the saved SQL. The seed is stored inside the database when it is loaded, so subsequent resets can run without the original file.</p>
       <p>When several users run gturackle at the same time on one machine, give each listener a different port with <code>--port</code>.</p>
+    </section>
+
+    <section aria-labelledby="shared">
+      <h2 id="shared">Share one port and back up student databases</h2>
+      <p>While the listener is stopped, provision a separate service for each student or group. Start one listener for up to 32 databases, including ORCLPDB1. Each service has its own file and login credentials, and accepts one active session. A successful login replaces the previous session for that service.</p>
+      <pre tabindex="0"><code>gturackle stop
+gturackle provision STUDENT01 --seed classroom.sql
+gturackle start
+gturackle credentials --database STUDENT01
+gturackle backup student01.db --database STUDENT01</code></pre>
+      <p>Give the student the APP password and the service name. On the server machine, the example uses <code>127.0.0.1:1521/STUDENT01</code>. For students on the classroom network, start with <code>--host</code> set to the classroom interface and give students that address. Oracle Net uses TCP without TLS.</p>
+      <p>Back up a running database with <code>backup</code>. The snapshot includes committed data, logins, and the reset seed. Store it in a private location because it also includes the database credentials.</p>
+      <p>A background worker that exits unexpectedly restarts on the same port. The supervisor makes up to five restart attempts with increasing delays. Clients must reconnect after a restart. If an additional database fails to open, <code>services</code> marks it unavailable and the other databases still start. At 1 MiB, the log rotates and keeps the three previous files.</p>
     </section>
 
     <section aria-labelledby="reference">
@@ -42,20 +55,28 @@ gturackle credentials</code></pre>
       <dl>
         <dt><code>gturackle init [--seed FILE] [--seed-as APP|SYSTEM]</code></dt>
         <dd>Create a local database and optionally run a seed without starting the server. With no seed, the database contains the built-in accounts and dictionary.</dd>
+        <dt><code>gturackle provision NAME [--seed FILE] [--seed-as APP|SYSTEM]</code></dt>
+        <dd>With the listener stopped, create a separate database, credentials, and optional seed for a named service. Names start with a letter and can contain up to 32 letters, digits, underscores, or hyphens in total.</dd>
+        <dt><code>gturackle services</code></dt>
+        <dd>List initialized databases and show their addresses when the listener is running.</dd>
         <dt><code>gturackle start [--seed FILE] [--seed-as APP|SYSTEM] [--host HOST] [--port PORT] [--foreground] [--autostart | --no-autostart]</code></dt>
         <dd>Launch the Oracle Net listener in the background and print its address and log path. Initialize and optionally seed on first use. With an existing database, start without <code>--seed</code>. The default address is <code>127.0.0.1:1521</code>. <code>--port 0</code> chooses a free port. Use <code>--foreground</code> to run in the terminal and stop with Ctrl+C, <code>--autostart</code> to enable login startup without prompting, or <code>--no-autostart</code> to skip the prompt. Noninteractive starts skip the prompt by default.</dd>
         <dt><code>gturackle stop</code></dt>
         <dd>Shut down the listener for the selected data directory. The next sign-in still runs gturackle if login autostart is enabled.</dd>
         <dt><code>gturackle autostart on|off|status [--host HOST] [--port PORT]</code></dt>
         <dd>Enable, disable, or inspect per-user login startup. Use host and port options with <code>on</code> to choose the next login’s address and port. Linux login startup uses the desktop session.</dd>
-        <dt><code>gturackle reset [--seed FILE | --no-seed] [--seed-as APP|SYSTEM] [--yes]</code></dt>
+        <dt><code>gturackle reset [--database NAME] [--seed FILE | --no-seed] [--seed-as APP|SYSTEM] [--yes]</code></dt>
         <dd>Replace the database, including data, schema, accounts, and settings. Reuse the saved seed by default. <code>--seed</code> selects and saves a replacement script. <code>--no-seed</code> removes the saved seed and restores an empty classroom schema. <code>--yes</code> (or <code>-y</code>) confirms replacement for automation. A failing seed leaves the existing database in place.</dd>
-        <dt><code>gturackle sql FILE|- [--as APP|SYSTEM|SYS]</code></dt>
+        <dt><code>gturackle sql FILE|- [--database NAME] [--as APP|SYSTEM|SYS]</code></dt>
         <dd>Run a file or read standard input when the path is <code>-</code>. Stop the server first. Results are tab-separated and a successful script commits at the end. On error, the CLI reports the source line and rolls back current uncommitted work. Prior commits and Oracle-style implicit DDL commits still apply.</dd>
-        <dt><code>gturackle credentials [--user APP|SYSTEM|SYS]</code></dt>
+        <dt><code>gturackle credentials [--database NAME] [--user APP|SYSTEM|SYS]</code></dt>
         <dd>Print the initial password for the selected account. The default is <code>APP</code>. An <code>ALTER USER</code> password change takes effect in the database. Reset provisions the initial passwords again. Connect as <code>SYSDBA</code> when using <code>SYS</code> through an Oracle client.</dd>
-        <dt><code>gturackle status</code></dt>
+        <dt><code>gturackle status [--database NAME]</code></dt>
         <dd>Show the database path, whether it is in use, the listening endpoint when running, and the saved seed when stopped.</dd>
+        <dt><code>gturackle backup FILE [--database NAME]</code></dt>
+        <dd>Save a checked snapshot of the selected database to a new file. The listener may stay running. The default service is ORCLPDB1.</dd>
+        <dt><code>gturackle restore FILE [--database NAME] [--yes]</code></dt>
+        <dd>Load a matching service backup while the listener is stopped. A restore to an existing database requires confirmation or <code>--yes</code>. The command can also initialize that service on a new installation.</dd>
         <dt><code>--data-dir DIR</code>, <code>--help</code>, <code>--version</code></dt>
         <dd>All commands accept a custom data directory. <code>-h</code> shows command help and <code>-v</code> shows the installed version.</dd>
       </dl>
@@ -66,7 +87,7 @@ gturackle credentials</code></pre>
       <ul>
         <li>Use UTF-8 or BOM-marked UTF-16. End ordinary SQL statements with semicolons. Put <code>/</code> by itself on a line after each PL/SQL block or stored program. The CLI accepts SQL and PL/SQL statements. SQL*Plus commands such as <code>SET</code>, <code>SPOOL</code>, and <code>@</code> require SQL*Plus.</li>
         <li>Seeds and offline SQL run as <code>APP</code> by default. Use <code>--seed-as SYSTEM</code> with <code>--seed FILE</code> when the exercise needs users or grants. Use <code>--as</code> to select the account for offline SQL.</li>
-        <li>The default data directory is <code>%LOCALAPPDATA%gturackledata</code> on Windows and <code>${XDG_DATA_HOME:-~/.local/share}/gturackle/data</code> on Linux. Keep <code>credentials.json</code> with <code>classroom.db</code> when backing it up. The CLI releases its lock after exit.</li>
+        <li>The default data directory is <code>%LOCALAPPDATA%\gturackle\data</code> on Windows and <code>${XDG_DATA_HOME:-~/.local/share}/gturackle/data</code> on Linux. For each database, the CLI stores a separate SQLite file. Run administrative commands on the server account that owns the directory.</li>
       </ul>
     </section>
   </main>

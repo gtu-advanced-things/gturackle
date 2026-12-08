@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 
 const cli = fileURLToPath(new URL('../src/cli.js', import.meta.url));
@@ -30,7 +32,7 @@ function environment(t) {
     writeFileSync(file, text);
     return file;
   };
-  return { args, run, succeeds, sql, script };
+  return { args, directory, run, succeeds, sql, script };
 }
 
 test('CLI initialization and reset replay the saved SQL and discard classroom changes', t => {
@@ -157,5 +159,105 @@ test('start detaches by default, manages login autostart, and stops cleanly', { 
   } finally {
     run(['stop']);
     run(['autostart', 'off']);
+  }
+});
+
+test('named backups preserve independent files, legacy credentials, and seeded reset on another machine', { timeout: 25000 }, t => {
+  const { run, succeeds, directory, script, sql } = environment(t);
+  const dest = join(directory, 'snapshot.db');
+  const seed = script('seed.sql', 'CREATE TABLE demo (n NUMBER PRIMARY KEY); INSERT INTO demo VALUES (8);');
+  succeeds(['init', '--seed', seed]);
+  const original = succeeds(['credentials']).trim();
+  succeeds(['provision', 'room-a', '--seed', seed]);
+  const room = ['--database', 'ROOM-A'];
+  const roomPassword = succeeds(['credentials', ...room]).trim();
+  assert.notEqual(roomPassword, original);
+  assert.equal(succeeds(['services']).trim(), 'ORCLPDB1\nROOM-A');
+  assert.match(run(['provision', '..']).stderr, /database name/);
+  assert.match(run(['provision', 'room-a']).stderr, /already exists/);
+  const member = join(directory, 'classroom data', 'databases', 'db-ROOM-A');
+  const legacy = new DatabaseSync(join(member, 'classroom.db'));
+  const config = legacy.prepare("SELECT VALUE FROM ORA_LITE_SECURITY WHERE NAME='cli.credentials'").get().VALUE;
+  legacy.exec("DELETE FROM ORA_LITE_SECURITY WHERE NAME='cli.credentials'");
+  legacy.close();
+  writeFileSync(join(member, 'credentials.json'), config, { mode: 0o600 });
+  succeeds(['sql', '-', ...room], 'INSERT INTO demo VALUES (9);');
+  succeeds(['backup', dest, ...room]);
+  if (process.platform !== 'win32') assert.equal(statSync(dest).mode & 0o777, 0o600);
+  assert.match(run(['backup', dest, ...room]).stderr, /already exists/);
+  assert.match(run(['restore', dest, '--yes']).stderr, /backup for service ORCLPDB1/);
+  assert.match(run(['restore', dest, ...room]).stderr, /Pass --yes/);
+  const corrupt = script('corrupt.db', 'not a database');
+  assert.equal(run(['restore', corrupt, ...room, '--yes']).status, 1);
+  assert.match(succeeds(['sql', '-', ...room], 'SELECT n FROM demo ORDER BY n;'), /N\n8\n9/);
+  assert.match(sql('SELECT n FROM demo;'), /N\n8\n$/);
+  const fresh = join(directory, 'another machine');
+  succeeds(['restore', dest, ...room, '--data-dir', fresh]);
+  assert.equal(succeeds(['credentials', ...room, '--data-dir', fresh]).trim(), roomPassword);
+  const query = 'SELECT n FROM demo ORDER BY n;';
+  assert.match(succeeds(['sql', '-', ...room, '--data-dir', fresh], query), /N\n8\n9/);
+  succeeds(['reset', ...room, '--data-dir', fresh, '--yes']);
+  assert.match(succeeds(['sql', '-', ...room, '--data-dir', fresh], query), /N\n8\n$/);
+  assert.equal(succeeds(['credentials', ...room, '--data-dir', fresh]).trim(), roomPassword);
+});
+
+test('the supervisor isolates an unreadable service, rotates logs, restarts, and stops', { timeout: 30000 }, async t => {
+  const { run, succeeds, directory, sql } = environment(t);
+  const data = join(directory, 'classroom data');
+  succeeds(['init']);
+  succeeds(['provision', 'room-b']);
+  succeeds(['provision', 'unreadable']);
+  writeFileSync(join(data, 'databases', 'db-UNREADABLE', 'classroom.db'), 'damaged classroom file');
+  sql('CREATE TABLE work (n NUMBER); INSERT INTO work VALUES (11);');
+  const log = join(data, 'server.log');
+  writeFileSync(log, Buffer.alloc(1024 * 1024, 65));
+  const state = () => JSON.parse(readFileSync(join(data, 'server.json'), 'utf8'));
+  const snapshot = join(directory, 'online.db');
+  try {
+    succeeds(['start', '--no-autostart', '--port', '0']);
+    const first = state();
+    assert.equal(statSync(log + '.1').size, 1024 * 1024);
+    const services = succeeds(['services']);
+    assert.ok(services.includes(first.endpoint.replace('ORCLPDB1', 'ROOM-B')));
+    assert.match(services, /UNREADABLE\tunavailable/);
+    assert.match(readFileSync(log, 'utf8'), /Service UNREADABLE unavailable/);
+    assert.match(run(['restore', snapshot, '--yes']).stderr, /Database is in use/);
+    process.kill(first.workerPid, 'SIGKILL');
+    const deadline = Date.now() + 10000;
+    while (state().state !== 'running' || state().workerPid === first.workerPid) {
+      if (Date.now() > deadline) assert.fail(readFileSync(log, 'utf8'));
+      await delay(50);
+    }
+    assert.equal(state().endpoint, first.endpoint);
+    assert.match(readFileSync(log, 'utf8'), /Restarting database worker/);
+    const python = process.env.ORACLE_LITE_TEST_PYTHON;
+    if (python) {
+      execFileSync(python, ['-c', `import os, oracledb, subprocess, sys
+with oracledb.connect(user='APP', password=os.environ['GTURACKLE_TEST_CREDENTIAL'], dsn=os.environ['GTURACKLE_TEST_DSN']) as conn:
+    cur = conn.cursor()
+    assert cur.execute('SELECT n FROM work').fetchall() == [(11,)]
+    cur.execute('INSERT INTO work VALUES (12)')
+    subprocess.run(sys.argv[1:], check=True, timeout=8)
+    assert cur.execute('SELECT n FROM work ORDER BY n').fetchall() == [(11,), (12,)]
+    conn.commit()
+`, process.execPath, cli, '--data-dir', data, 'backup', snapshot], {
+        timeout: 12000, env: { ...process.env, GTURACKLE_TEST_DSN: first.endpoint, GTURACKLE_TEST_CREDENTIAL: succeeds(['credentials']).trim() }
+      });
+    } else succeeds(['backup', snapshot]);
+    succeeds(['stop']);
+    assert.ok(!existsSync(join(data, 'server.json')));
+    assert.match(readFileSync(log, 'utf8'), /Database server stopped/);
+    succeeds(['restore', snapshot, '--yes']);
+    assert.match(sql('SELECT n FROM work;'), /N\n11\n$/);
+    succeeds(['start', '--no-autostart', '--port', '0']);
+    process.kill(state().supervisorPid, 'SIGKILL');
+    const recovery = Date.now() + 10000;
+    while (!succeeds(['status']).includes('ready, stopped')) {
+      if (Date.now() > recovery) assert.fail('The worker did not exit after supervisor loss.');
+      await delay(50);
+    }
+    assert.match(sql('SELECT n FROM work;'), /N\n11\n$/);
+  } finally {
+    run(['stop']);
   }
 });

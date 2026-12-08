@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -7,7 +7,9 @@ import { Database } from './database.js';
 import { decodeSql, executeScript } from './sql-script.js';
 
 const seedKey = 'cli.seed';
+export const credentialKey = 'cli.credentials';
 export const service = 'ORCLPDB1';
+const classroomName = /^[A-Z][A-Z0-9_-]{0,31}$/i;
 
 export function defaultDataDir() {
   const base = process.platform === 'win32'
@@ -16,16 +18,26 @@ export function defaultDataDir() {
   return join(base, 'gturackle', 'data');
 }
 
-export function storePaths(directory) {
-  return { directory, file: join(directory, 'classroom.db'), config: join(directory, 'credentials.json'),
-    lock: join(directory, 'runtime.lock'), runtime: join(directory, 'server.json'), log: join(directory, 'server.log') };
+export function storePaths(root, name = service) {
+  if (!classroomName.test(name)) throw new Error('Use a database name of up to 32 letters, digits, hyphens or underscores, starting with a letter.');
+  name = name.toUpperCase();
+  const directory = name === service ? root : join(root, 'databases', `db-${name}`);
+  return { root, name, directory, file: join(directory, 'classroom.db'), config: join(directory, 'credentials.json'),
+    lock: join(root, 'runtime.lock'), runtime: join(root, 'server.json'), log: join(root, 'server.log') };
 }
 
-export function lockStore(paths) {
-  mkdirSync(paths.directory, { recursive: true, mode: 0o700 });
+export function databaseNames(root) {
+  const folder = join(root, 'databases');
+  const entries = existsSync(folder) ? readdirSync(folder, { withFileTypes: true }) : [];
+  return [service, ...entries.filter(entry => entry.isDirectory() && entry.name.startsWith('db-'))
+    .map(entry => entry.name.slice(3)).filter(name => name !== service && name === name.toUpperCase() && classroomName.test(name)
+      && existsSync(storePaths(root, name).file)).sort()];
+}
+
+function acquireLock(file) {
   // A separate SQLite handle holds an OS lock across database replacement.
   // The operating system releases it even if a CLI process is killed.
-  const lock = new DatabaseSync(paths.lock, { timeout: 0 });
+  const lock = new DatabaseSync(file, { timeout: 0 });
   try {
     lock.exec('BEGIN EXCLUSIVE');
   } catch (error) {
@@ -36,32 +48,57 @@ export function lockStore(paths) {
   return () => lock.close();
 }
 
+export function lockWorker(paths) {
+  return acquireLock(join(paths.root, 'worker.lock'));
+}
+
+export function lockStore(paths) {
+  mkdirSync(paths.root, { recursive: true, mode: 0o700 });
+  const release = acquireLock(paths.lock);
+  if (!release) return null;
+  try {
+    // The worker keeps its own lock until it shuts down after supervisor loss.
+    const worker = lockWorker(paths);
+    if (worker) {
+      worker();
+      return release;
+    }
+  } catch (error) {
+    release();
+    throw error;
+  }
+  release();
+  return null;
+}
+
 export function requireInitialized(paths) {
   if (!existsSync(paths.file)) throw new Error('Database is missing. Run gturackle init or gturackle start.');
 }
 
-export function credentials(paths, create = false) {
-  if (existsSync(paths.config)) {
-    const config = JSON.parse(readFileSync(paths.config, 'utf8'));
-    if (!['authKey', 'password', 'systemPassword', 'sysPassword'].every(key => typeof config[key] === 'string' && config[key].length >= 16)) {
-      throw new Error('The database credentials file is invalid.');
-    }
-    return config;
-  }
-  if (!create || existsSync(paths.file)) {
-    throw new Error('The database credentials file is missing. Restore it before opening the database.');
-  }
-  const secret = () => randomBytes(24).toString('base64url');
-  const config = { authKey: secret(), password: secret(), systemPassword: secret(), sysPassword: secret() };
-  const staging = mkdtempSync(join(paths.directory, '.credentials-'));
-  try {
-    const file = join(staging, 'credentials.json');
-    writeFileSync(file, JSON.stringify(config, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
-    renameSync(file, paths.config);
-  } finally {
-    rmSync(staging, { recursive: true, force: true });
+export function parseCredentials(data) {
+  const config = JSON.parse(data);
+  if (!config || !['authKey', 'password', 'systemPassword', 'sysPassword']
+    .every(key => typeof config[key] === 'string' && config[key].length >= 16 && Buffer.byteLength(config[key]) <= 128)) {
+    throw new Error('The database credentials are invalid.');
   }
   return config;
+}
+
+export function credentials(paths, create = false) {
+  if (existsSync(paths.file)) {
+    // Opening normally permits recovery of a hot rollback journal after a crash.
+    const database = new DatabaseSync(paths.file, { timeout: 2000 });
+    try {
+      const row = database.prepare('SELECT VALUE FROM ORA_LITE_SECURITY WHERE NAME=?').get(credentialKey);
+      if (row) return parseCredentials(row.VALUE);
+    } finally {
+      database.close();
+    }
+  }
+  if (existsSync(paths.config)) return parseCredentials(readFileSync(paths.config, 'utf8'));
+  if (!create) throw new Error('Database credentials are missing. Restore the credentials file or a complete backup.');
+  const secret = () => randomBytes(24).toString('base64url');
+  return { authKey: secret(), password: secret(), systemPassword: secret(), sysPassword: secret() };
 }
 
 export function loadSeed(file, user) {
@@ -78,8 +115,8 @@ export function openLocalDatabase(file, config, work) {
   }
 }
 
-export function localSession(database, user) {
-  return database.openSession({ user, sysdba: user === 'SYS', service, id: 1 });
+export function localSession(database, user, name = service) {
+  return database.openSession({ user, sysdba: user === 'SYS', service: name, id: 1 });
 }
 
 export function readSeed(file) {
@@ -95,13 +132,15 @@ export function readSeed(file) {
 }
 
 export function installDatabase(paths, config, seed) {
+  mkdirSync(paths.directory, { recursive: true, mode: 0o700 });
   const staging = mkdtempSync(join(paths.directory, '.database-'));
   try {
     const file = join(staging, 'classroom.db');
     closeSync(openSync(file, 'wx', 0o600));
     openLocalDatabase(file, config, database => {
+      database.security.run('INSERT INTO ORA_LITE_SECURITY VALUES (?,?)', credentialKey, JSON.stringify(config));
       if (seed) {
-        executeScript(localSession(database, seed.user), seed.source, seed.name);
+        executeScript(localSession(database, seed.user, paths.name), seed.source, seed.name);
         database.security.run('INSERT INTO ORA_LITE_SECURITY VALUES (?,?)', seedKey, JSON.stringify(seed));
       }
     });

@@ -2,13 +2,41 @@
 
 gturackle is a JavaScript Oracle SQL compatibility project for Georgian Technical University research and education. It speaks a subset of Oracle Net over TCP. An unmodified `python-oracledb` driver can connect in Thin mode without Oracle Client libraries or an Oracle server. See the [project page](https://gtu-advanced-things.github.io/gturackle/) and [compatibility audit](PARITY.md).
 
-It accepts one TCP client at a time across both listeners. Every new connection replaces the incumbent immediately, even if the new client has yet to authenticate. Replacement and network loss roll back uncommitted work. A clean OCI logoff commits an open transaction unless the client rolls back first.
+Each database accepts one client across Thin and OCI. A listener with one database replaces the incumbent as soon as a new socket connects. On a listener with several databases, a successful login replaces the existing session for its service. Replacement and network loss roll back uncommitted work. A clean OCI logoff commits an open transaction unless the client rolls back first.
 
 ## Student installation
 
 The Windows installer runs as Administrator and installs for all users. The Linux installer runs per user. Both include Node.js. The web guides give the one-line commands and the full CLI reference. [English](https://gtu-advanced-things.github.io/gturackle/cli.html), [ქართული](https://gtu-advanced-things.github.io/gturackle/cli-ka.html), [Русский](https://gtu-advanced-things.github.io/gturackle/cli-ru.html)
 
 Use `gturackle start` to launch the local Oracle listener in the background. Interactive launches offer per-user autostart at sign-in. Add `--seed classroom.sql` to load an exercise on first launch. Run `gturackle credentials` for the initial APP password. Run `gturackle stop` before a reset, which replaces the database and replays the saved SQL. A failing replacement seed leaves the existing database in place. [Sample exercise](docs/classroom.sql)
+
+## Shared classroom listener
+
+An instructor can provision a database for each student or group. The listener serves up to 32 databases, including the default `ORCLPDB1`. Each service has its own database file, Oracle accounts, schema objects, credentials, transactions, and seed. Give students the service name and its APP password. For a remote classroom, bind `--host` to the classroom interface and use that host address in students' connection settings. Oracle Net traffic uses TCP without TLS.
+
+```sh
+gturackle stop
+gturackle provision STUDENT01 --seed classroom.sql
+gturackle provision STUDENT02 --seed classroom.sql
+gturackle start --port 1521
+gturackle services
+gturackle credentials --database STUDENT01
+```
+
+Students can connect as `APP` to `127.0.0.1:1521/STUDENT01` and `127.0.0.1:1521/STUDENT02` on the host. Services are case-insensitive. Use the `--database NAME` option with `credentials`, `status`, `sql`, `reset`, `backup`, and `restore`. The `stop` command stops the whole listener. For JavaScript deployments, `startServer()` accepts additional `{ file, service, password, sysPassword, systemPassword, authKey }` entries in `databases` for both listeners.
+
+## Backup and recovery
+
+```sh
+gturackle backup student01.db --database STUDENT01
+gturackle stop
+gturackle restore student01.db --database STUDENT01 --yes
+gturackle start
+```
+
+The CLI makes a checked SQLite snapshot of committed data, including tables, accounts, credentials, and the saved reset seed. Backups work while the listener is running and require a new destination file. Restore validates the image and service name before replacing the stopped database. The same backup can initialize its named service on another installation. Restrict access to backups because they contain the keys needed to open their database.
+
+Background starts supervise the database worker. After a crash, the supervisor retries at most five times with increasing delays and keeps the same port, even when the first launch used `--port 0`. Clients must reconnect. If a named database fails to open, `services` marks it unavailable and the other databases can still start. Failure to open the default database stops startup. A deliberate `gturackle stop` shuts down the listener and the supervisor. The log rotates at 1 MiB with three previous files retained. Foreground mode runs in the terminal. Login autostart can start the supervisor again when its user signs in.
 
 ## Run
 

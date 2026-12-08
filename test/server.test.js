@@ -8,7 +8,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { startServer } from '../src/server.js';
+import { MAX_DATABASES, startServer } from '../src/server.js';
 import { packet, TNS } from '../src/wire.js';
 
 const python = process.env.ORACLE_LITE_TEST_PYTHON;
@@ -104,6 +104,24 @@ test('invalid configuration, listen error and idempotent shutdown', { timeout: 5
   await close;
 });
 
+test('shared listener bounds pending handshakes and rejects overlapping database identities', { timeout: 8000 }, async t => {
+  const { dir, file } = workspace(t);
+  const additional = { file: join(dir, 'second.db'), service: 'ROOM2', password };
+  await assert.rejects(startServer({ file, password, port: 0, databases: [{ ...additional, service: 'orclpdb1' }] }), /Duplicate/);
+  await assert.rejects(startServer({ file, password, port: 0, databases: [{ ...additional, file }] }), /separate database file/);
+  await assert.rejects(startServer({ file, password, port: 0, databases: Array(MAX_DATABASES).fill(additional) }), /at most 32/);
+  assert.deepEqual(readdirSync(dir), []);
+  const server = await boot(t, file, { databases: [additional] });
+  const sockets = [];
+  t.after(() => sockets.forEach(socket => socket.destroy()));
+  for (let i = 0; i < 32; i++) sockets.push(await connectSocket(server.address.port));
+  const overflow = net.connect(server.address.port, '127.0.0.1');
+  await once(overflow, 'close');
+  const reply = once(sockets[0], 'data');
+  sockets[0].write(connectPacket('room2'));
+  assert.equal((await reply)[0][4], TNS.ACCEPT);
+});
+
 test('the CLI reads environment settings and exits cleanly on SIGTERM', {
   timeout: 5000,
   skip: process.platform === 'win32' && 'POSIX signal semantics'
@@ -182,6 +200,59 @@ test('OCI startup reports a missing interpreter without opening a database', asy
 });
 
 const ociPython = process.env.ORACLE_LITE_TEST_OCI_PYTHON;
+for (const [label, interpreter, native] of [['Thin', python, false], ['OCI', ociPython, true]]) {
+  test(`isolated databases share a ${label} listener and replace only an authenticated service session`, {
+    timeout: 25000,
+    skip: !interpreter && `Configure the ${label} integration interpreter`
+  }, async t => {
+    const { dir, file } = workspace(t);
+    const server = await boot(t, file, {
+      databases: [{ file: join(dir, 'second.db'), service: 'ROOM2', password: 'other-password' }],
+      oci: native ? { python: interpreter, port: 0 } : undefined
+    });
+    const port = (native ? server.ociAddress : server.address).port;
+    const { stderr } = await execute(interpreter, ['-c', `
+import oracledb, sys
+if sys.argv[1] == 'OCI':
+    oracledb.init_oracle_client()
+def connect(service, password):
+    return oracledb.connect(user='APP', password=password, stmtcachesize=0,
+                            dsn=f'127.0.0.1:{sys.argv[2]}/{service}')
+def bad_login(service, password, code):
+    try:
+        connect(service, password)
+    except oracledb.Error as exc:
+        assert code in str(exc), exc
+    else:
+        raise AssertionError('unexpected successful login')
+def rows(c):
+    return c.cursor().execute('SELECT n FROM lesson ORDER BY n').fetchall()
+
+with connect('ORCLPDB1', 'test-password') as first, connect('room2', 'other-password') as second:
+    for c, value in [(first, 10), (second, 20)]:
+        cur = c.cursor()
+        cur.execute('CREATE TABLE lesson (n NUMBER)')
+        cur.execute('INSERT INTO lesson VALUES (:1)', [value])
+        c.commit()
+    bad_login('ROOM2', 'test-password', 'ORA-01017')
+    bad_login('unknown', 'test-password', 'ORA-12514' if sys.argv[1] == 'OCI' else 'DPY-6001')
+    assert rows(first) == [(10,)]
+    assert rows(second) == [(20,)]
+    first.cursor().execute('INSERT INTO lesson VALUES (11)')
+    with connect('ORCLPDB1', 'test-password') as replacement:
+        assert rows(replacement) == [(10,)]
+        assert rows(second) == [(20,)]
+        try:
+            first.ping()
+        except oracledb.Error:
+            pass
+        else:
+            raise AssertionError('old connection survived')
+`, label, String(port)], { timeout: 20000 });
+    assert.equal(stderr, '');
+  });
+}
+
 test('real Oracle Instant Client interoperability and eviction across the OCI and Thin listeners', {
   timeout: 55000,
   skip: !ociPython && 'Set ORACLE_LITE_TEST_OCI_PYTHON and make Oracle Instant Client available'

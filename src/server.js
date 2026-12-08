@@ -1,5 +1,8 @@
 import net from 'node:net';
 import { randomBytes } from 'node:crypto';
+import { statSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { PasswordChallenge, readAuth, PASSWORD_LOGON, SYSDBA_LOGON } from './auth.js';
 import { Database } from './database.js';
 import { OracleError } from './errors.js';
@@ -24,6 +27,9 @@ const CONTINUATION_TIMEOUT = 2_000;
 const MAX_STANDARD_BIND_SIZE = 4000;
 const MAX_WRITES = 8 * 1024 * 1024;
 const HANDSHAKE_TIMEOUT = 10_000;
+const MAX_PENDING_CONNECTIONS = 32;
+export const MAX_DATABASES = 32;
+const serviceName = /^[a-z][a-z\d_.-]{0,127}$/i;
 const COLUMN_FIELDS = ['name', 'type', 'size', 'charSize', 'precision', 'scale', 'nullable', 'charsetForm'];
 
 const transitions = Object.freeze({
@@ -170,7 +176,7 @@ class Peer {
     this.cachedRows = 0;
     this.lobs.clear();
     socket.setNoDelay(true);
-    socket.setTimeout(HANDSHAKE_TIMEOUT, () => this.close());
+    this.handshakeTimer = setTimeout(() => this.close(), HANDSHAKE_TIMEOUT);
     socket.on('data', data => this.receive(data));
     socket.on('error', () => this.close());
     socket.once('close', () => this.close());
@@ -187,6 +193,7 @@ class Peer {
     this.state = 'closed';
     this.challenge = null;
     this.cursors.clear();
+    clearTimeout(this.handshakeTimer);
     clearTimeout(this.continuationTimer);
     try {
       this.session?.close();
@@ -298,7 +305,7 @@ class Peer {
     const sid = /\(\s*SID\s*=\s*([^()]+)\)/i.exec(descriptor)?.[1].trim();
     const instance = /\(\s*INSTANCE_NAME\s*=\s*([^()]+)\)/i.exec(descriptor)?.[1].trim();
     let code;
-    if (service?.toUpperCase() !== this.options.service && (service || !sid)) code = 12514;
+    if ((!service && !sid) || !this.options.select(service)) code = 12514;
     else if (!service && sid?.toUpperCase() !== 'ORCL') code = 12505;
     else if (instance && instance.toUpperCase() !== 'ORCL') code = 12521;
     else if (/\(\s*SERVER\s*=\s*(?:POOLED|SHARED)\s*\)/i.test(descriptor)) code = 12520;
@@ -346,7 +353,7 @@ class Peer {
     const request = readAuth(reader);
     this.done(reader);
     const { username, mode, values } = request;
-    const { database, service } = this.options;
+    const { database, service } = this.options.route;
     if (this.state === 'challenge' && operation === CALL.CHALLENGE) {
       this.login = database.security.credentials(username);
       const secret = this.login?.password ?? randomBytes(32).toString('hex');
@@ -365,12 +372,14 @@ class Peer {
     if (!proof || !login || username !== this.challengeUser || (mode & ~(PASSWORD_LOGON | SYSDBA_LOGON)) || values.has('PROXY_CLIENT_NAME')) {
       throw new OracleError(1017);
     }
-    this.session = database.openSession({ ...database.security.logon(login, Boolean(mode & SYSDBA_LOGON)), service, id: this.id });
+    const logon = database.security.logon(login, Boolean(mode & SYSDBA_LOGON));
     const timeZone = /TIME_ZONE\s*=\s*'([+-]\d{2}:\d{2})'/i.exec(values.get('AUTH_ALTER_SESSION') ?? '')?.[1];
+    this.options.claim();
+    this.session = database.openSession({ ...logon, service, id: this.id });
     if (timeZone) this.session.setTimeZone(timeZone);
     this.transition('login');
-    this.socket.setTimeout(0);
-    this.reply(Buffer.concat([PasswordChallenge.finish(proof, this.id, this.options.service), this.status()]));
+    clearTimeout(this.handshakeTimer);
+    this.reply(Buffer.concat([PasswordChallenge.finish(proof, this.id, service), this.status()]));
   }
 
   piggybacks(reader) {
@@ -497,7 +506,7 @@ class Peer {
   }
 
   allocateCursor() {
-    if (this.cursors.size >= this.options.database.security.instance.openCursors) {
+    if (this.cursors.size >= this.options.route.database.security.instance.openCursors) {
       throw new OracleError(1000, 'maximum open cursors exceeded');
     }
     do { this.cursorId = this.cursorId % MAX_CURSOR_ID + 1; } while (this.cursors.has(this.cursorId));
@@ -524,23 +533,11 @@ class Peer {
   }
 }
 
-export async function startServer({
-  file,
-  password,
-  sysPassword,
-  systemPassword,
-  authKey,
-  user = 'APP',
-  service = 'ORCLPDB1',
-  host = '127.0.0.1',
-  port = 1521,
-  oci,
-  onError = error => console.error(error)
-}) {
+function validateDatabase({ password, sysPassword, systemPassword, authKey, user, service }) {
   if (typeof password !== 'string' || !password.trim() || Buffer.byteLength(password) > 255) {
     throw new Error('Set a database password of 1 to 255 bytes.');
   }
-  if (['SYS', 'SYSTEM', 'PUBLIC'].includes(user.toUpperCase()) || !/^[a-z][a-z\d_$#]{0,127}$/i.test(user) || !/^[a-z][a-z\d_.-]{0,127}$/i.test(service)) {
+  if (['SYS', 'SYSTEM', 'PUBLIC'].includes(user.toUpperCase()) || !/^[a-z][a-z\d_$#]{0,127}$/i.test(user) || !serviceName.test(service)) {
     throw new Error('Invalid database user or service name.');
   }
   for (const [name, value] of [['SYS', sysPassword], ['SYSTEM', systemPassword]]) {
@@ -551,39 +548,121 @@ export async function startServer({
   if (authKey !== undefined && (typeof authKey !== 'string' || authKey.length < 16)) {
     throw new Error('Set an authentication key of at least 16 characters.');
   }
-  if (oci) await checkOci(oci.python);
+}
+
+function openDatabase({ file, user, ...config }) {
   const database = new Database(file, { bootstrap: user.toUpperCase() });
   try {
-    database.security.configure({ authKey, password, sysPassword, systemPassword });
+    database.security.configure(config);
   } catch (error) {
     database.close();
     throw error;
   }
-  const options = { database, service: service.toUpperCase(), onError, oci };
-  let active;
-  let keepId = 0;
+  return database;
+}
+
+function databaseFileIdentity(file) {
+  if (file === ':memory:' || file === '') return;
+  const path = file instanceof URL ? fileURLToPath(file) : file;
+  const stat = statSync(path, { throwIfNoEntry: false, bigint: true });
+  return stat?.ino ? `${stat.dev}:${stat.ino}` : resolve(path.toString());
+}
+
+export async function startServer({
+  file, user = 'APP', service = 'ORCLPDB1', password, sysPassword, systemPassword, authKey,
+  databases = [],
+  host = '127.0.0.1',
+  port = 1521,
+  oci,
+  onError = error => console.error(error),
+  onListenerError = onError,
+  onDatabaseError
+}) {
+  const configs = [
+    { file, user, service, password, sysPassword, systemPassword, authKey },
+    ...databases.map(config => ({ user: 'APP', ...config }))
+  ];
+  if (configs.length > MAX_DATABASES) throw new Error(`The listener supports at most ${MAX_DATABASES} databases.`);
+  const names = new Set();
+  const files = new Set();
+  for (const config of configs) {
+    validateDatabase(config);
+    const name = config.service.toUpperCase();
+    if (names.has(name)) throw new Error(`Duplicate database service: ${name}.`);
+    names.add(name);
+    const identity = databaseFileIdentity(config.file);
+    if (identity && files.has(identity)) throw new Error('Each database service needs a separate database file.');
+    if (identity) files.add(identity);
+  }
+  if (oci) await checkOci(oci.python);
+  const defaultService = service.toUpperCase();
+  const routes = new Map();
+  const peers = new Set();
+  const shared = configs.length > 1;
+  let nextId = 0;
+  let activeCount = 0;
   let closing;
-  const claim = PeerType => net.createServer(socket => {
-    if (closing) return socket.destroy();
-    active?.close();
-    active = new PeerType(socket, options, ++keepId, peer => { if (active === peer) active = undefined; });
+  const createListener = PeerType => net.createServer(socket => {
+    if (closing || shared && peers.size - activeCount >= MAX_PENDING_CONNECTIONS) return socket.destroy();
+    if (!shared) for (const peer of peers) peer.close();
+    const options = { onError, oci,
+      select(name) {
+        options.route = routes.get(name ? name.toUpperCase() : defaultService);
+        return options.route?.service;
+      },
+      claim() {
+        const route = options.route;
+        route.active?.close();
+        route.active = peer;
+        activeCount++;
+      }
+    };
+    const peer = new PeerType(socket, options, ++nextId, closed => {
+      peers.delete(closed);
+      if (options.route?.active === closed) {
+        options.route.active = undefined;
+        activeCount--;
+      }
+    });
+    peers.add(peer);
   });
-  const server = claim(Peer);
-  const ociServer = oci ? claim(OciPeer) : undefined;
+  const server = createListener(Peer);
+  const ociServer = oci ? createListener(OciPeer) : undefined;
   const listeners = [];
   const listen = (listener, port) => new Promise((resolve, reject) => {
     listener.once('error', reject);
     listener.listen({ host, port }, () => {
       listener.off('error', reject);
-      listener.on('error', onError);
+      listener.on('error', onListenerError);
       listeners.push(listener);
       resolve();
     });
   });
-  const closeListeners = () => Promise.all(listeners.map(listener => new Promise((resolve, reject) => {
-    listener.close(error => error ? reject(error) : resolve());
-  })));
+  async function shutdown() {
+    for (const peer of peers) peer.close();
+    try {
+      await Promise.all(listeners.map(listener => new Promise((resolve, reject) => {
+        listener.close(error => error ? reject(error) : resolve());
+      })));
+    } finally {
+      for (const route of routes.values()) route.database.close();
+    }
+  }
   try {
+    files.clear();
+    for (const config of configs) {
+      const name = config.service.toUpperCase();
+      const identity = databaseFileIdentity(config.file);
+      if (identity && files.has(identity)) throw new Error('Each database service needs a separate database file.');
+      try {
+        routes.set(name, { database: openDatabase(config), service: name });
+      } catch (error) {
+        if (!onDatabaseError || name === defaultService) throw error;
+        onDatabaseError(name, error);
+        continue;
+      }
+      if (identity) files.add(databaseFileIdentity(config.file));
+    }
     await listen(server, port);
     if (ociServer) await listen(ociServer, oci.port);
   } catch (error) {
@@ -591,17 +670,10 @@ export async function startServer({
     await closing;
     throw error;
   }
-  async function shutdown() {
-    active?.close();
-    try {
-      await closeListeners();
-    } finally {
-      database.close();
-    }
-  }
   return {
     address: server.address(),
     ociAddress: ociServer?.address(),
+    services: [...routes.keys()],
     close() {
       closing ??= shutdown();
       return closing;

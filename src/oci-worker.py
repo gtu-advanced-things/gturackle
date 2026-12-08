@@ -115,10 +115,12 @@ class Backend:
         return call("credentials", username=username)
 
     def refuse_connect(self, service, instance):
-        if service and service.upper() != self.config["service"]:
+        resolved = call("route", service=service)
+        if not resolved:
             return 12514
         if instance and instance.upper() != "ORCL":
             return 12521
+        self.config["service"] = resolved
         return None
 
     def open_session(self, _attributes):

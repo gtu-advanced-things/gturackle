@@ -60,7 +60,7 @@ export class OciPeer {
     const transport = child.stdio[3];
     const close = () => this.close();
     socket.setNoDelay(true);
-    socket.setTimeout(20000, close);
+    this.handshakeTimer = setTimeout(close, 20000);
     socket.on('error', close);
     socket.once('close', close);
     child.on('error', error => {
@@ -78,7 +78,7 @@ export class OciPeer {
     socket.pipe(transport);
     transport.pipe(socket, { end: false });
     transport.once('end', () => socket.destroySoon());
-    child.stdin.write(JSON.stringify({ id, service: options.service }) + '\n');
+    child.stdin.write(JSON.stringify({ id }) + '\n');
   }
 
   transition(event) {
@@ -115,8 +115,11 @@ export class OciPeer {
     }
   }
 
-  dispatch({ op, sql, binds, rows, username, mode, timeZone }) {
-    const { service, database } = this.options;
+  dispatch({ op, sql, binds, rows, username, mode, timeZone, service: requestedService }) {
+    if (op === 'route' && this.state === 'login' && !this.options.route) {
+      return this.options.select(requestedService);
+    }
+    const { service, database } = this.options.route;
     if (op === 'credentials' && this.state === 'login') {
       const account = database.security.credentials(username);
       this.login = account?.name;
@@ -124,12 +127,14 @@ export class OciPeer {
     }
     if (op === 'open' && this.state === 'login') {
       if (!this.login || !Number.isInteger(mode) || (mode & ~(PASSWORD_LOGON | SYSDBA_LOGON))) throw new OracleError(1017);
-      this.session = database.openSession({ ...database.security.logon(this.login, Boolean(mode & SYSDBA_LOGON)), service, id: this.id });
+      const logon = database.security.logon(this.login, Boolean(mode & SYSDBA_LOGON));
+      this.options.claim();
+      this.session = database.openSession({ ...logon, service, id: this.id });
       this.ociTimeZone = timeZone ?? '+00:00';
       this.session.setTimeZone(this.ociTimeZone);
       this.login = undefined;
       this.transition('open');
-      this.socket.setTimeout(0);
+      clearTimeout(this.handshakeTimer);
       return;
     }
     if (this.state !== 'ready') throw new OracleError(1012, 'not logged on');
@@ -153,6 +158,7 @@ export class OciPeer {
   close() {
     if (this.state === 'closed') return;
     this.transition('close');
+    clearTimeout(this.handshakeTimer);
     try {
       this.session?.close();
     } catch (error) {
