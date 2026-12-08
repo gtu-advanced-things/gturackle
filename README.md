@@ -8,6 +8,8 @@ Each database accepts one client across Thin and OCI. A listener with one databa
 
 The Windows installer runs as Administrator and installs for all users. The Linux installer runs per user. Both include Node.js. The web guides give the one-line commands and the full CLI reference. [English](https://gtu-advanced-things.github.io/gturackle/cli.html), [ქართული](https://gtu-advanced-things.github.io/gturackle/cli-ka.html), [Русский](https://gtu-advanced-things.github.io/gturackle/cli-ru.html)
 
+For development or self-hosting, follow the [local build instructions](BUILDING.md) or the [Docker deployment guide](DOCKER.md). Packaged releases are available on [GitHub Releases](https://github.com/gtu-advanced-things/gturackle/releases).
+
 Use `gturackle start` to launch the local Oracle listener in the background. Interactive launches offer per-user autostart at sign-in. Add `--seed classroom.sql` to load an exercise on first launch. Run `gturackle credentials` for the initial APP password. Run `gturackle stop` before a reset, which replaces the database and replays the saved SQL. A failing replacement seed leaves the existing database in place. [Sample exercise](docs/classroom.sql)
 
 ## Shared classroom listener

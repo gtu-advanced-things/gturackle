@@ -4,6 +4,7 @@ __pycache__/
 *.db
 *.db-*
 coverage/
+dist/
 
 .env
 .env.*
