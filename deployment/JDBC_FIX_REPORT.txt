@@ -1,0 +1,332 @@
+Oracle protocol compatibility fix and complete local change record
+
+This report covers the ORA-17401 fix, the diagnostics added while investigating
+it, and all other currently modified/new project files from the migration.
+The changes remain local and uncommitted; nothing was pushed to GitHub.
+Upstream baseline: 7653204c13ed31ac264674d36f62d29361c7605a.
+
+Outcome
+
+Production runs gturackle:jdbc-fix-20261208 at
+10.9.3.71:1521/STUDENTDB. STUDENT01-STUDENT20 retain their existing passwords.
+The STUDENTDB alias routes the authenticated username to that student's own
+backend. The intended limit of one connection per student is preserved; a
+new connection replaces only that student's previous session. This session
+limit was not the cause of the reproduced JDBC protocol error.
+
+Root cause
+
+The public listener uses the seerdb Oracle Net adapter in front of the Node
+SQL engine. The adapter interpreted JDBC Thin negotiation as native OCI,
+and later treated several JDBC fields as python-oracledb Thin fields.
+These clients share the Oracle protocol but differ in specific wire layouts.
+
+Real JDBC clients reproduced ORA-17401. Incorrect negotiation and trailing
+handshake bytes prevented login. Once authentication worked, further tests
+found incompatible SQL framing, numeric column metadata, response sequencing,
+cursor handles and cached bind metadata. The complete patch covers these
+paths, rather than only making the initial authentication exchange finish.
+
+Changes by file
+
+1. src/oci_handshake.py (new; the protocol compatibility patch)
+
+   Client detection and ANO classification:
+   - Distinguishes native OCI ANO packets from JDBC/version-stamped ANO.
+   - Detects Java_TTC in the protocol negotiation and enables JDBC handling
+     for the connection using ContextVar state.
+   - Disables TTC end-of-response markers for the JDBC exchange; otherwise
+     leftover bytes after PRO are read as invalid datatype negotiation tokens.
+   - Advertises the modern O7LOGON capability required by the SHA-2 challenge.
+     Without it JDBC chose the legacy derivation path and sent no password
+     proof. Password verification itself remains enabled and unchanged.
+
+   Authentication and SQL request decoding:
+   - Reads JDBC usernames as raw bytes instead of the Python Thin DALC-prefixed
+     form in OSESSKEY/AUTH.
+   - Decodes JDBC OALL8 SQL as raw text instead of length-framed Python text.
+   - Honors the OALL8 FETCH option. A prefetch row count alone must not cause
+     rows to be returned on a parse/execute call that did not request fetching.
+   - Restores the number of binds from cached cursor descriptors when JDBC
+     re-executes a statement with RXD values but omits both OACs and their count.
+     This fixes ORA-01008 on the second use of a prepared insert.
+
+   Reply encoding:
+   - Tracks the request's TTC sequence, including calls preceded by piggybacks,
+     and stamps the corresponding OER call number. Mismatched call numbers
+     caused JDBC to process normal end-of-fetch ORA-01403 as a raised error.
+   - Uses the negotiated JDBC field version for OER extensions. This avoids
+     sending 20.1 fields to JDBC 19 clients that cannot consume them.
+   - Encodes column scale as a signed variable-width integer for JDBC, rather
+     than the single-byte scale used by modern Python Thin. The previous form
+     corrupted numeric column descriptions and caused driver buffer errors.
+   - Includes the query cursor handle in an AL8O4/RPA reply so JDBC fetches
+     the correct cursor rather than cursor zero.
+   - Answers the Thin TTI_VERSION call immediately after JDBC authentication;
+     pinned seerdb 3.5 supported the native counterpart but omitted this path.
+
+   install() wires these functions into the adapter. Dialect-specific behavior
+   is guarded by JDBC connection state. The adapter runs in a subprocess per
+   socket, keeping these hooks scoped to that connection's worker process.
+
+2. src/oci-worker.py
+
+   Installs the protocol patch and serves sockets with CompatiblePacketStream.
+   Uses the matching username decoder when reading login mode/time zone.
+   Tracks handshake, authentication and authenticated phases. InterfaceError
+   now emits a structured native_protocol_error with phase, ORA code when
+   present, error type and bounded detail with quoted substrings redacted.
+   EOF, socket closure and timeout retain quiet close behavior.
+
+3. src/oci.js
+
+   Calls selectUser before fetching authentication credentials, enabling
+   username routing through the shared STUDENTDB service.
+   Reports the existing 20-second handshake timeout as a diagnostic event.
+   Forwards structured Python protocol errors with the current session state.
+   Reports up to 12 Oracle errors per connection using operation, ORA code,
+   SQL verb and SHA-256 of the SQL, without logging the SQL text or bind values.
+   Other adapter errors continue through the normal error handler.
+
+4. src/server.js
+
+   Adds serviceAliases configuration, validates alias names and target services,
+   and resolves STUDENTDB to the student's backend during authentication.
+   Applies this to both the built-in Thin peer and the native adapter.
+   Rejects student names absent from the alias mapping with ORA-01017.
+   Tracks active connections on the actual backend, even when an alias was
+   used, so session replacement and close bookkeeping affect the right student.
+   Lists configured aliases among available services.
+   Adds onDiagnostic events with connection ID, remote address, requested
+   service and username: service selection, authentication start/success,
+   session replacement, and whether replacement rolled back a transaction.
+
+5. src/database.js
+
+   Adds narrow input-bind support for SQL*Plus initialization blocks calling
+   DBMS_APPLICATION_INFO, including SYS-qualified calls. Checks bind counts,
+   accepts only string/NULL values and reuses the existing simple-block path.
+   This lets clients set their module during startup. It does not add general
+   PL/SQL OUT-bind support or arbitrary bound-block support.
+
+6. test/parity_semantics.test.js
+
+   Adds regression coverage for SQL*Plus SET_MODULE with an input bind:
+   parse-only does not execute the block, execution sets MODULE, initialization
+   does not start a transaction, and a numeric bind raises ORA-06550.
+
+7. test/JdbcProtocolTest.java (new)
+
+   Real-driver integration test with credentials read from a separate properties
+   file. Accepts user/password or password_base64. Checks authentication,
+   numeric and Georgian text values, empty results, 25 reused prepared inserts,
+   multiple fetch batches, commit, rollback, missing-table errors, cleanup and
+   rejection of an incorrect password with ORA-01017.
+   Run only against an isolated database: it creates/drops JDBC_PROTOCOL_PROBE.
+   Usage:
+     java --class-path /path/to/ojdbc.jar test/JdbcProtocolTest.java URL /private/client.properties
+
+8. .dockerignore
+
+   Includes src/*.py plus deployment JavaScript and Dockerfile in the build
+   context, allowing the image to contain the native adapter and launch scripts.
+
+9. deployment/Dockerfile (new migration/deployment support)
+
+   Extends gturackle:migration-20261208, installs Python and a private /opt/oci
+   virtual environment, and installs seerdb at the existing pinned commit
+   51a6cd058abbcc360a98b8616cb185c409e1b2fb (3.5). Copies project source and
+   deployment scripts, runs as node, and launches deployment/start.js.
+   No seerdb dependency upgrade was needed for this fix.
+
+10. deployment/compose.yaml (new migration/deployment support; image updated)
+
+   Runs gturackle:jdbc-fix-20261208 as container gturackle, publishes
+   0.0.0.0:1521, mounts external volume gturackle-classroom-data-final,
+   restarts unless stopped, rotates logs and checks TCP listener health.
+   The healthcheck verifies reachability, not successful Oracle authentication.
+
+11. deployment/start.js (new migration/deployment support)
+
+   Reads private /var/lib/gturackle/deployment.json, loads student backends and
+   aliases, logs timestamped diagnostics, starts the public native-compatible
+   listener on 1521 and the unpublished secondary Thin listener on 1522.
+   Handles SIGINT/SIGTERM through server.close().
+
+12. deployment/import.js (new; used for the completed migration)
+
+   Loads current Oracle exports, credentials and metadata into isolated student
+   backends, creates the shared STUDENTDB routing map, and retains supported
+   objects/data plus required archive evidence. Initializes admin/auth keys
+   privately and refuses to overwrite an initialized database file.
+   This script was not rerun for the protocol fix.
+
+13. deployment/finalize-current-only.js (new; used for the completed migration)
+
+   Replaces the archived export with the current-only export, removes copied
+   recycled-table data, compacts the archive, replaces source metadata with
+   current metadata and restores the two current table comments.
+   This script was not rerun for the protocol fix.
+
+14. deployment/verify-offline.js (new; migration verification)
+
+   Checks SQLite integrity, foreign keys, per-student constraint counts, archive
+   integrity, exclusion of RECYCLED_TABLES, ORDS archive counts and export hashes.
+   It must be used in an appropriate offline verification environment.
+
+15. deployment/OPERATIONS.txt (new; operational documentation)
+
+   Documents endpoint, account routing, storage, migration compatibility limits,
+   image builds, private evidence, backups and rollback to the retained Oracle
+   VM. Now also records this protocol fix, driver validation, the reusable Java
+   test and the known native cached-DML limitation described below.
+
+   requirements-oci.txt remains unchanged at the same seerdb pin.
+
+Deployment and data preservation
+
+The service was stopped cleanly, the complete target volume was backed up,
+and the container was recreated with the new image using the same volume.
+Existing client sessions were disconnected by this restart. The production
+protocol validation used read-only queries; test tables were created only in
+separate disposable sandbox databases, which have since been removed.
+No account passwords were changed and the migration import was not rerun.
+The OracleDatabase21c VM remains powered off with its original disks retained.
+
+Private evidence is under oracle/migration-2026-12-08/ in the parent workspace:
+- jdbc-protocol-fix.json: deployment and validation record.
+- target-before-jdbc-fix-20261208.tar.gz and .sha256: quiesced target backup.
+- connection-status-after-jdbc-fix.json: timestamped connection evidence.
+Credentials and backups are not included in this report or committed upstream.
+
+Validation and limits
+
+JDBC 19.25 and 21.14 passed the full isolated integration test. Python Thin
+passed query, bind, fetch and transaction checks. Native Oracle Client 19.33
+passed equivalent checks using distinct DML statements. Twenty Node tests
+passed; twenty optional client integration tests were skipped by that Node run.
+The separate real-client checks above supplied the driver validation.
+Production login and read-only query checks passed at the actual LAN address
+with JDBC 19.25, JDBC 21.14, native Oracle Client 19.33 and Python Thin.
+
+A pre-existing native cached-DML re-execution issue still raises ORA-03115
+('no block to run again'). It was reproduced in both the previous image and
+patched image and is not resolved by this JDBC fix. The full PL/SQL Developer
+graphical application was not available for an end-to-end GUI test. The tests
+therefore establish the listed protocol/client behavior, not complete Oracle
+feature or GUI compatibility.
+
+Connection observation after deployment
+
+Checked: 2026-12-08T17:37:19.941359+04:00 (Asia/Tbilisi).
+Container started: 2026-12-08 17:31:03 Asia/Tbilisi. Health: healthy.
+Active inbound port-1521 connections at this check: 0.
+Four successful authentications from STUDENT20 / 10.9.3.71 are our own
+validation probes and are excluded from the student confirmation below.
+
+CONFIRMED REAL STUDENT AUTHENTICATIONS:
+  17:36:34  STUDENT06  source 10.9.0.21  connection 19
+  17:36:34  STUDENT06  source 10.9.0.21  connection 20
+  17:36:35  STUDENT06  source 10.9.0.21  connection 21
+  17:36:35  STUDENT06  source 10.9.0.21  connection 22
+  17:36:43  STUDENT03  source 10.9.0.161  connection 23
+  17:36:44  STUDENT03  source 10.9.0.161  connection 24
+  17:36:44  STUDENT03  source 10.9.0.161  connection 25
+  17:36:44  STUDENT03  source 10.9.0.161  connection 26
+  17:37:12  STUDENT03  source 10.9.0.161  connection 28
+
+Initial connections 14-16 from 10.9.0.21 at 17:35:58 timed out before
+authentication. Subsequent retries did authenticate, as listed above.
+
+FOLLOW-UP ERRORS OBSERVED AFTER AUTHENTICATION:
+  17:36:34  STUDENT06  source 10.9.0.21  connection 19  parse ORA-00911
+  17:36:34  STUDENT06  source 10.9.0.21  connection 20  parse ORA-00911
+  17:36:35  STUDENT06  source 10.9.0.21  connection 21  parse ORA-00911
+  17:36:35  STUDENT06  source 10.9.0.21  connection 22  parse ORA-00911
+  17:36:43  STUDENT03  source 10.9.0.161  connection 23  parse ORA-00911
+  17:36:44  STUDENT03  source 10.9.0.161  connection 24  parse ORA-00911
+  17:36:44  STUDENT03  source 10.9.0.161  connection 25  parse ORA-00911
+  17:36:44  STUDENT03  source 10.9.0.161  connection 26  parse ORA-00911
+  17:37:12  STUDENT03  source 10.9.0.161  connection 28  parse ORA-00911
+
+The repeated ORA-00911 parse diagnostics share SQL SHA-256
+6e340b9cffb37a989ca544e6bb780a2c78901d3fb33738768511a30617afa01d.
+This matches a single NUL byte, which suggests an additional client
+initialization or SQL-decoding incompatibility. The diagnostic deliberately
+does not record full client SQL. This issue is not resolved by the work in
+this report and needs further investigation. Do not treat the authentication
+success as confirmation that these clients can use the GUI or run coursework.
+
+These are retained log observations since the listener restart. They do not
+establish who is physically using each account, the exact application/version,
+or the result of any attempt before the restart. The full PL/SQL Developer GUI
+has not been tested directly.
+
+Follow-up: exact classroom driver and ORA-00911 root cause (2026-12-08)
+
+The preceding connection observations describe the earlier deployment. The
+ORA-00911 failure has since been reproduced locally with the exact JDBC jar
+bundled in the classroom SQL Developer installer: version 23.7.0.25.01.
+The SQL Developer installer is served by the existing remote_control service.
+Remote inventory also confirms PL/SQL Developer 14 on classroom machines;
+installed-product names alone do not establish which driver made an attempt.
+
+JDBC 23.7 reports its maximum field version 24 in its DTY capability block,
+but uses the lower field version 16 advertised by the server for SQL requests.
+The adapter incorrectly treated the declared maximum as the negotiated version.
+At version 24, its decoder expects a token field absent from the real request;
+it consequently consumes the options as a token and misaligns later fields.
+The captured isolated request decodes as 'select user from dual' at version 16,
+but as a single NUL byte with parse_only=True at version 24. This reproduces
+the production SQL hash and ORA-00911 precisely. The client also reports
+ORA-17401 with an unexpected token number 32801 when it reads the reply.
+
+src/oci_handshake.py adds a client_field_version wrapper that bounds JDBC's
+DTY maximum by FIELD_VERSION_21_1, the version configured by this deployment.
+It installs that wrapper in wire_session. This leaves Python Thin and native
+OCI paths unchanged. No SQL text is silently discarded or accepted as valid;
+real SQL is decoded using the negotiated layout and normal validation runs.
+
+test/JdbcProtocolTest.java now prints its driver version and checks isValid()
+before queries. The exact classroom 23.7 driver passes authentication, numeric
+and Unicode results, empty queries, reused prepared inserts, batched fetching,
+commit/rollback, missing-table errors and rejection of an incorrect password.
+JDBC 19.25 and 21.14 passed the same regression paths. A read-only production
+probe using 23.7 passed login and SELECT USER at the LAN endpoint.
+
+Production image is now gturackle:jdbc23-fix-20261208. compose.yaml selects it,
+and OPERATIONS.txt documents the follow-up. A quiesced backup and checksum are
+retained as target-before-jdbc23-fix-20261208.tar.gz and .sha256. Prior logs were
+saved privately in before-jdbc23-fix.log before recreating the container.
+A temporary bounded invalid-SQL trace was applied to the previous container
+for diagnosis; container replacement removed it. It is not part of the final
+source/image and no raw student request capture was needed for this fix.
+
+A distinct limitation was found by broader GUI-style testing: JDBC
+PreparedStatement.getMetaData() before execution uses TTC function 98, which
+this adapter does not implement. That explicit probe returns ORA-03115.
+It was not the cause of the single-NUL ORA-00911 and remains unresolved.
+The direct GUI application has not been exercised end to end.
+
+Remote classroom confirmation of the follow-up fix
+
+The remote_control service was accessed using its locally stored admin
+credential, without printing that credential. A temporary group/policy was
+assigned only to R310-08 after an inactive probe assignment was removed from
+R310-03. Existing policies and original group memberships were preserved.
+The read-only probe used R310-08's installed SQL Developer Java runtime and
+JDBC jar, connecting to 10.9.3.71:1521/STUDENTDB as STUDENT20. It printed:
+  COMPUTER=R310-8S
+  DRIVER=23.7.0.25.01
+  VALID=true
+  LAN_QUERY_OK user=STUDENT20 value=42
+  PROCESS_EXIT=0
+The source LAN address was 10.9.1.193. Initial remote harness attempts had a
+Windows stdin encoding preamble in the password; removing that preamble fixed
+the harness, with no password changes. The successful result is saved privately
+as remote-jdbc23-lan-verification.json. The remote policy deliberately returned
+nonzero so the agent would include stdout in its status; the Java probe itself
+returned zero. Temporary remote group/policy and source files were removed.
+Original group membership was verified after cleanup. No student tables changed.
+The server-side JSON summary is jdbc23-ora911-fix.json; the isolated request
+reproduction is jdbc23-isolated-request-repro.json in the evidence directory.

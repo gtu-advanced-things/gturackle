@@ -1,0 +1,29 @@
+services:
+  gturackle:
+    image: gturackle:plsql-advanced-20261209
+    container_name: gturackle
+    restart: unless-stopped
+    ports:
+      - "0.0.0.0:1521:1521"
+    volumes:
+      - classroom:/var/lib/gturackle
+    logging:
+      driver: local
+      options:
+        max-size: "1m"
+        max-file: "4"
+    stop_grace_period: 30s
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - --input-type=module
+        - -e
+        - "import net from 'node:net';const s=net.connect(1521,'127.0.0.1',()=>{s.destroy();process.exit(0)});s.on('error',()=>process.exit(1));setTimeout(()=>process.exit(1),2000).unref()"
+      interval: 30s
+      timeout: 3s
+      retries: 3
+volumes:
+  classroom:
+    external: true
+    name: gturackle-classroom-data-final

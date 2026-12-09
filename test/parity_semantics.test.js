@@ -126,6 +126,17 @@ test('TOra session initialization and session metadata have Oracle byte limits',
   assert.equal(timestamp(next), defaultFormat);
 });
 
+test('SQL*Plus initializes its application module with an input bind', t => {
+  const session = sessionFor(t);
+  const sql = 'BEGIN DBMS_APPLICATION_INFO.SET_MODULE(:1,NULL); END;';
+  session.execute(sql, ['SQL*Plus'], { parseOnly: true });
+  assert.equal(session.execute("SELECT SYS_CONTEXT('USERENV','MODULE') FROM dual").rows[0][0], null);
+  session.execute(sql, ['SQL*Plus']);
+  assert.equal(session.execute("SELECT SYS_CONTEXT('USERENV','MODULE') FROM dual").rows[0][0], 'SQL*Plus');
+  assert.equal(session.inTransaction, false);
+  assert.throws(() => session.execute(sql, [42]), oracleCode(6550));
+});
+
 test('the worksheet transaction probe observes the transaction lifecycle', t => {
   const session = sessionFor(t);
   const transactionId = () => session.execute(

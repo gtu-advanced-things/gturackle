@@ -1,0 +1,105 @@
+{
+  "setup": [
+    "create table cursor_data(id number,n number)",
+    "insert into cursor_data values(1,10)",
+    "insert into cursor_data values(2,20)",
+    "create table bulk_data(id number primary key,n number)",
+    "create table bulk_errors(id number primary key)",
+    "create package public_types as type nums is table of number;function twice(n number) return number;end;",
+    "create package body public_types as function twice(n number) return number is begin return n*2;end;end;",
+    "create table sparse_data(id number,n number)",
+    "create package overload_pkg as function pick(n number) return varchar2;function pick(n varchar2) return varchar2;function pick(n number,m number) return varchar2;end;",
+    "create package body overload_pkg as function pick(n number) return varchar2 is begin return 'number';end;function pick(n varchar2) return varchar2 is begin return 'text';end;function pick(n number,m number) return varchar2 is begin return 'two';end;end;",
+    "create table bulk_index_probe(n number primary key)",
+    "create procedure cursor_out_probe(c out sys_refcursor) is begin open c for select 42 n from dual;end;"
+  ],
+  "cases": [
+    {
+      "name": "explicit_cursors",
+      "sql": "declare cursor c(min_id number default 1) is select id,n from cursor_data where id>=min_id order by id;\n r cursor_data%rowtype;total number:=0;n cursor_data.n%type;\n begin\n if c%isopen then raise_application_error(-20001,'open');end if;\n open c(2);fetch c into r;\n if r.id<>2 or r.n<>20 or c%rowcount<>1 or not c%found then raise_application_error(-20001,'row');end if;\n fetch c into r;if not c%notfound then raise_application_error(-20001,'end');end if;close c;\n for item in c loop total:=total+item.n;end loop;\n for item in (select n from cursor_data) loop total:=total+item.n;end loop;\n n:=total;if n<>60 or c%isopen then raise_application_error(-20001,'sum');end if;\n end;"
+    },
+    {
+      "name": "records_collections",
+      "sql": "declare type row_t is record(id number,note varchar2(20));a row_t;b row_t;\n type nums is table of number index by pls_integer;x nums;y nums;\n type texts is table of varchar2(20);v texts:=texts('a','b');\n begin a.id:=7;a.note:='hello';b:=a;b.id:=9;if a.id<>7 or b.id<>9 then raise_application_error(-20001,'record copy');end if;\n x(2):=20;x(-1):=10;y:=x;y(2):=99;\n if x.count<>2 or x.first<>-1 or x.last<>2 or x.next(-1)<>2 or x.prior(2)<>-1 or x(2)<>20 then raise_application_error(-20001,'array');end if;\n x.delete(-1);if x.exists(-1) then raise_application_error(-20001,'delete');end if;\n v.extend;v(3):='c';v.trim;\n if v.count<>2 or v(2)<>'b' then raise_application_error(-20001,'nested');end if;\n end;"
+    },
+    {
+      "name": "bulk_collect_forall",
+      "sql": "declare type nums is table of number index by pls_integer;ids nums;vals nums;\n cursor c is select id,n from bulk_data order by id;total number:=0;\n begin\n for i in 1..5 loop ids(i):=i;vals(i):=i*10;end loop;\n forall i in 1..ids.count insert into bulk_data values(ids(i),vals(i));\n if sql%rowcount<>5 or sql%bulk_rowcount(3)<>1 then raise_application_error(-20001,'forall');end if;\n select id,n bulk collect into ids,vals from bulk_data order by id;\n if ids.count<>5 or vals(4)<>40 then raise_application_error(-20001,'collect');end if;\n open c;loop fetch c bulk collect into ids,vals limit 2;exit when ids.count=0;total:=total+ids.count;end loop;close c;\n if total<>5 then raise_application_error(-20001,'fetch');end if;\n select id bulk collect into ids from bulk_data where 1=0;\n if ids.count<>0 then raise_application_error(-20001,'empty');end if;\n end;"
+    },
+    {
+      "name": "local_routines",
+      "sql": "declare base number:=10;result number:=1;\n function factorial(n number) return number is begin if n<=1 then return 1;end if;return n*factorial(n-1);end;\n procedure add_base(x in out number) is begin x:=x+base;end;\n begin add_base(result);if result<>11 or factorial(5)<>120 then raise_application_error(-20001,'local routines');end if;end;"
+    },
+    {
+      "name": "package_specification",
+      "sql": "create package counter_pkg as n number:=0;procedure add_value(v number);function current_value return number;end;"
+    },
+    {
+      "name": "package_body",
+      "sql": "create package body counter_pkg as private_n number:=10;\n procedure add_value(v number) is begin n:=n+v;end;\n function current_value return number is begin return n+private_n;end;\n begin n:=1;end;"
+    },
+    {
+      "name": "ref_cursor_local",
+      "sql": "declare c sys_refcursor;n number;begin open c for select 42 n from dual;fetch c into n;close c;if n<>42 then raise_application_error(-20001,'ref cursor');end if;end;"
+    },
+    {
+      "name": "public_types_qualified_calls",
+      "sql": "declare v public_types.nums:=public_types.nums();cursor c is select 42 n from dual;r c%rowtype;\n begin v.extend;v(1):=app.public_types.twice(2);open c;fetch c into r;close c;if v(1)<>4 or r.n<>42 then raise_application_error(-20001,'qualified');end if;end;"
+    },
+    {
+      "name": "bulk_error_diagnostics",
+      "sql": "declare type nums is table of number index by pls_integer;v nums;\n bulk_failure exception;pragma exception_init(bulk_failure,-24381);\n begin v(1):=1;v(2):=1;v(3):=2;v(4):=2;\n begin forall i in 1..4 save exceptions insert into bulk_errors values(v(i));\n exception when bulk_failure then\n if sqlcode<>-24381 or sql%bulk_exceptions.count<>2 or sql%bulk_exceptions(1).error_index<>2\n or sql%bulk_exceptions(2).error_index<>4 or sql%bulk_exceptions(1).error_code<>1\n or sql%bulk_rowcount(1)<>1 or sql%bulk_rowcount(2)<>0 or sql%rowcount<>2\n then raise_application_error(-20001,'bulk diagnostics');end if;end;\n end;"
+    },
+    {
+      "name": "package_state",
+      "sql": "begin counter_pkg.add_value(4);if counter_pkg.current_value()<>15 then raise_application_error(-20001,'package');end if;end;"
+    },
+    {
+      "name": "sparse_forall",
+      "sql": "declare type nums is table of number index by pls_integer;v nums;type indices is table of pls_integer index by pls_integer;selected indices;\nbegin v(2):=20;v(5):=50;v(8):=80;\nforall i in indices of v between 3 and 8 insert into sparse_data values(v(i),v(i));\nif sql%rowcount<>2 or sql%bulk_rowcount(5)<>1 or sql%bulk_rowcount(8)<>1 then raise_application_error(-20001,'indices');end if;\nselected(1):=2;selected(3):=5;selected(4):=5;\nforall i in values of selected insert into sparse_data values(v(i),v(i));\nif sql%rowcount<>3 or sql%bulk_rowcount(2)<>1 or sql%bulk_rowcount(5)<>2 then raise_application_error(-20001,'values');end if;end;"
+    },
+    {
+      "name": "nested_record_collection",
+      "sql": "declare type child is record(n number);type children is table of child index by pls_integer;\ntype parent is record(items children);p parent;q parent;x child;\nbegin x.n:=7;p.items(1):=x;p.items(1).n:=9;q:=p;q.items(1).n:=12;\nif p.items(1).n<>9 or q.items(1).n<>12 or p.items.count<>1 then raise_application_error(-20001,'nested copy');end if;end;"
+    },
+    {
+      "name": "composite_out_parameters",
+      "sql": "declare type rec is record(n number,note varchar2(20));r rec;\nprocedure fill(v out rec) is begin v.n:=42;v.note:='filled';end;\nprocedure twice(n in out number) is begin n:=n*2;end;\nbegin fill(r);twice(r.n);select 'query' into r.note from dual;\nif r.n<>84 or r.note<>'query' then raise_application_error(-20001,'composite out');end if;\nselect 1,'row' into r from dual;if r.n<>1 or r.note<>'row' then raise_application_error(-20001,'record select');end if;end;"
+    },
+    {
+      "name": "overloaded_routines",
+      "sql": "declare s varchar2(20);function twice(n number) return number is begin return n*2;end;\nfunction twice(n number,m number) return number is begin return (n+m)*2;end;\nbegin if twice(3)<>6 or twice(3,4)<>14 or overload_pkg.pick(1)<>'number' or overload_pkg.pick('x')<>'text'\nor overload_pkg.pick(1,2)<>'two' then raise_application_error(-20001,'overload');end if;\nselect overload_pkg.pick(42) into s from dual;if s<>'number' then raise_application_error(-20001,'SQL overload');end if;end;"
+    },
+    {
+      "name": "sparse_bulk_error_index",
+      "sql": "declare type nums is table of number index by pls_integer;v nums;e exception;pragma exception_init(e,-24381);\nbegin v(5):=1;v(8):=1;\nbegin forall i in indices of v save exceptions insert into bulk_index_probe values(v(i));exception when e then\nif sql%bulk_exceptions.count<>1 or sql%bulk_exceptions(1).error_index<>2 or sql%bulk_exceptions(1).error_code<>1 then raise_application_error(-20001,'iteration index');end if;end;end;"
+    },
+    {
+      "name": "ref_cursor_out_and_dynamic_bulk",
+      "sql": "declare type weak_cursor is ref cursor;c weak_cursor;n number;type nums is table of number;v nums;\nbegin cursor_out_probe(c);fetch c into n;close c;if n<>42 then raise_application_error(-20001,'cursor out');end if;\nexecute immediate 'select id from cursor_data where id>=:n order by id' bulk collect into v using 1;\nif v.count<>2 or v(2)<>2 then raise_application_error(-20001,'dynamic bulk');end if;end;"
+    },
+    {
+      "name": "ref_cursor_function",
+      "sql": "declare c sys_refcursor;n number;\nfunction rows_cursor return sys_refcursor is r sys_refcursor;begin open r for select 77 n from dual;return r;end;\nbegin c:=rows_cursor();fetch c into n;close c;if n<>77 then raise_application_error(-20001,'cursor function');end if;end;"
+    },
+    {
+      "name": "record_collection_initialization",
+      "sql": "declare type rec is record(n number default 4);type assoc is table of rec index by pls_integer;v assoc;\ntype nested is table of rec;type parent is record(items nested);p parent;\nbegin v(1).n:=8;if v(1).n<>8 then raise_application_error(-20001,'record auto init');end if;\np.items:=nested();p.items.extend;p.items(1).n:=9;if p.items(1).n<>9 then raise_application_error(-20001,'record extend');end if;end;"
+    },
+    {
+      "name": "dbms_output_get_lines",
+      "sql": "declare lines sys.dbms_output.chararr;n integer:=2;\nbegin dbms_output.disable;dbms_output.enable(null);dbms_output.put_line('one');dbms_output.new_line;dbms_output.put_line('old');\nsys.dbms_output.get_lines(lines=>lines,numlines=>n);\nif n<>2 or lines.count<>2 or lines(1)<>'one' or lines(2) is not null then raise_application_error(-20001,'output array');end if;\ndbms_output.put_line('new');n:=10;dbms_output.get_lines(lines,n);\nif n<>1 or lines(1)<>'new' then raise_application_error(-20001,'discard old output');end if;\nn:=10;dbms_output.get_lines(lines,n);if n<>0 or lines.count<>1 or lines(1) is not null then raise_application_error(-20001,'empty output');end if;dbms_output.disable;end;"
+    }
+  ],
+  "cleanup": [
+    "drop procedure cursor_out_probe",
+    "drop package overload_pkg",
+    "drop package counter_pkg",
+    "drop package public_types",
+    "drop table bulk_errors",
+    "drop table bulk_data",
+    "drop table cursor_data",
+    "drop table sparse_data",
+    "drop table bulk_index_probe"
+  ]
+}

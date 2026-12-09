@@ -353,6 +353,7 @@ class Peer {
     const request = readAuth(reader);
     this.done(reader);
     const { username, mode, values } = request;
+    if (this.state === 'challenge' && operation === CALL.CHALLENGE) this.options.selectUser?.(username);
     const { database, service } = this.options.route;
     if (this.state === 'challenge' && operation === CALL.CHALLENGE) {
       this.login = database.security.credentials(username);
@@ -570,14 +571,19 @@ function databaseFileIdentity(file) {
 
 export async function startServer({
   file, user = 'APP', service = 'ORCLPDB1', password, sysPassword, systemPassword, authKey,
-  databases = [],
+  databases = [], serviceAliases = {}, maxSessionsPerDatabase = 1, idleTimeoutMs = 0,
   host = '127.0.0.1',
   port = 1521,
   oci,
+  onDiagnostic = () => {},
   onError = error => console.error(error),
   onListenerError = onError,
   onDatabaseError
 }) {
+  if (!Number.isInteger(maxSessionsPerDatabase) || maxSessionsPerDatabase < 1 || maxSessionsPerDatabase > 8) {
+    throw new Error('maxSessionsPerDatabase must be between 1 and 8.');
+  }
+  if (!Number.isInteger(idleTimeoutMs) || idleTimeoutMs < 0) throw new Error('idleTimeoutMs must be a nonnegative integer.');
   const configs = [
     { file, user, service, password, sysPassword, systemPassword, authKey },
     ...databases.map(config => ({ user: 'APP', ...config }))
@@ -596,6 +602,14 @@ export async function startServer({
   }
   if (oci) await checkOci(oci.python);
   const defaultService = service.toUpperCase();
+  const aliases = new Map();
+  for (const [alias, accounts] of Object.entries(serviceAliases)) {
+    const name = alias.toUpperCase();
+    if (!serviceName.test(name) || names.has(name)) throw new Error('Invalid or duplicate service alias.');
+    const mapping = new Map(Object.entries(accounts).map(([account, target]) => [account.toUpperCase(), target.toUpperCase()]));
+    if (!mapping.size || [...mapping.values()].some(target => !names.has(target))) throw new Error('Unknown alias database.');
+    aliases.set(name, mapping);
+  }
   const routes = new Map();
   const peers = new Set();
   const shared = configs.length > 1;
@@ -603,28 +617,72 @@ export async function startServer({
   let activeCount = 0;
   let closing;
   const createListener = PeerType => net.createServer(socket => {
-    if (closing || shared && peers.size - activeCount >= MAX_PENDING_CONNECTIONS) return socket.destroy();
-    if (!shared) for (const peer of peers) peer.close();
+    if (closing || peers.size - activeCount >= MAX_PENDING_CONNECTIONS) return socket.destroy();
+    if (!shared && maxSessionsPerDatabase === 1) for (const peer of peers) peer.close();
+    const connectionId = ++nextId;
     const options = { onError, oci,
+      diagnostic(event) {
+        onDiagnostic({ connection: connectionId, remote: socket.remoteAddress, service: options.requestedService,
+          username: options.username, ...event });
+      },
       select(name) {
-        options.route = routes.get(name ? name.toUpperCase() : defaultService);
+        options.requestedService = name ? name.toUpperCase() : defaultService;
+        options.alias = aliases.get(options.requestedService);
+        options.route = routes.get(options.alias ? options.alias.values().next().value : options.requestedService);
+        options.diagnostic({ event: 'connect_service', accepted: Boolean(options.route) });
+        if (options.alias && options.route) return options.requestedService;
         return options.route?.service;
       },
+      selectUser(username) {
+        options.username = username.slice(0,128);
+        options.diagnostic({ event: 'authentication_started' });
+        const target = options.alias ? routes.get(options.alias.get(username.toUpperCase())) : options.route;
+        if (!target) throw new OracleError(1017);
+        if (maxSessionsPerDatabase > 1) {
+          // A separate SQLite connection keeps transactions and session state independent.
+          const database = new Database(target.config.file, { bootstrap: target.config.user.toUpperCase(), instance: target.database.security.instance });
+          database.security.key = target.database.security.key;
+          options.ownedDatabase = database;
+          options.route = { database, service: options.requestedService, target };
+        } else if (options.alias) {
+          options.route = { database: target.database, service: options.requestedService, target };
+        }
+      },
       claim() {
-        const route = options.route;
+        const route = options.route.target ?? options.route;
+        if (maxSessionsPerDatabase > 1) {
+          if (route.activePeers.size >= maxSessionsPerDatabase) throw new OracleError(18, 'maximum number of sessions exceeded');
+          route.activePeers.add(peer);
+          activeCount++;
+          options.authenticated = true;
+          options.diagnostic({ event: 'authenticated', concurrent_sessions: route.activePeers.size });
+          return;
+        }
+        if (route.active) options.diagnostic({ event: 'previous_student_session_replaced',
+          rolled_back_transaction: Boolean(route.active.session?.inTransaction) });
         route.active?.close();
         route.active = peer;
         activeCount++;
+        options.authenticated = true;
+        options.diagnostic({ event: 'authenticated' });
       }
     };
-    const peer = new PeerType(socket, options, ++nextId, closed => {
+    const peer = new PeerType(socket, options, connectionId, closed => {
       peers.delete(closed);
-      if (options.route?.active === closed) {
-        options.route.active = undefined;
+      options.diagnostic({ event: 'session_closed', authenticated: Boolean(options.authenticated) });
+      const route = options.route?.target ?? options.route;
+      if (route?.activePeers.delete(closed)) activeCount--;
+      options.ownedDatabase?.close();
+      if (route?.active === closed) {
+        route.active = undefined;
         activeCount--;
       }
     });
     peers.add(peer);
+    if (idleTimeoutMs) socket.setTimeout(idleTimeoutMs, () => {
+      options.diagnostic({ event: 'idle_session_closed', rolled_back_transaction: Boolean(peer.session?.inTransaction) });
+      peer.close();
+    });
   });
   const server = createListener(Peer);
   const ociServer = oci ? createListener(OciPeer) : undefined;
@@ -655,7 +713,7 @@ export async function startServer({
       const identity = databaseFileIdentity(config.file);
       if (identity && files.has(identity)) throw new Error('Each database service needs a separate database file.');
       try {
-        routes.set(name, { database: openDatabase(config), service: name });
+        routes.set(name, { database: openDatabase(config), service: name, config, activePeers: new Set() });
       } catch (error) {
         if (!onDatabaseError || name === defaultService) throw error;
         onDatabaseError(name, error);
@@ -673,7 +731,7 @@ export async function startServer({
   return {
     address: server.address(),
     ociAddress: ociServer?.address(),
-    services: [...routes.keys()],
+    services: [...routes.keys(), ...aliases.keys()],
     close() {
       closing ??= shutdown();
       return closing;

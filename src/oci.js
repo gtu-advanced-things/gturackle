@@ -5,6 +5,7 @@ import { promisify } from 'node:util';
 import { PASSWORD_LOGON, SYSDBA_LOGON } from './auth.js';
 import { OracleError } from './errors.js';
 import { timestampLiteral } from './timestamps.js';
+import { createHash } from 'node:crypto';
 
 const worker = fileURLToPath(new URL('./oci-worker.py', import.meta.url));
 const MAX_LINE = 4 * 1024 * 1024;
@@ -60,7 +61,10 @@ export class OciPeer {
     const transport = child.stdio[3];
     const close = () => this.close();
     socket.setNoDelay(true);
-    this.handshakeTimer = setTimeout(close, 20000);
+    this.handshakeTimer = setTimeout(() => {
+      options.diagnostic?.({event:'handshake_timeout'});
+      close();
+    }, 20000);
     socket.on('error', close);
     socket.once('close', close);
     child.on('error', error => {
@@ -70,7 +74,15 @@ export class OciPeer {
     child.stdin.on('error', () => socket.destroySoon());
     child.stderr.setEncoding('utf8');
     child.stderr.on('data', message => {
-      if (this.state !== 'closed') options.onError(new Error(message.trimEnd()));
+      if (this.state === 'closed') return;
+      try {
+        const diagnostic = JSON.parse(message.trim());
+        if (diagnostic.event === 'native_protocol_error') {
+          options.diagnostic?.({...diagnostic,session_state:this.state});
+          return;
+        }
+      } catch { /* Unexpected adapter errors retain their original diagnostic. */ }
+      options.onError(new Error(message.trimEnd()));
     });
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', chunk => this.receive(chunk));
@@ -95,14 +107,24 @@ export class OciPeer {
     while ((end = this.pending.indexOf('\n')) >= 0) {
       const line = this.pending.slice(0, end);
       this.pending = this.pending.slice(end + 1);
+      let request;
       try {
-        const result = this.dispatch(JSON.parse(line));
+        request = JSON.parse(line);
+        const result = this.dispatch(request);
         this.child.stdin.write(JSON.stringify({ result }, encode) + '\n');
       } catch (error) {
         if (!(error instanceof OracleError)) {
           this.options.onError(error);
           this.close();
           return;
+        }
+        if ((this.reportedErrors ?? 0) < 12) {
+          this.reportedErrors = (this.reportedErrors ?? 0) + 1;
+          const verb = request?.sql?.trim().split(/\s+/)[0]?.toUpperCase();
+          const statement = ['SELECT','WITH','BEGIN','DECLARE','ALTER','CREATE','DROP','INSERT','UPDATE','DELETE','CALL','COMMIT','ROLLBACK','SET','GRANT','REVOKE'].includes(verb) ? verb : 'OTHER';
+          this.options.diagnostic?.({ event:'oracle_error', operation:request?.op, code:error.number,
+            statement:request?.sql ? statement : undefined,
+            sql_sha256:request?.sql ? createHash('sha256').update(request.sql).digest('hex') : undefined });
         }
         const detail = {
           code: error.number,
@@ -119,6 +141,7 @@ export class OciPeer {
     if (op === 'route' && this.state === 'login' && !this.options.route) {
       return this.options.select(requestedService);
     }
+    if (op === 'credentials' && this.state === 'login') this.options.selectUser?.(username);
     const { service, database } = this.options.route;
     if (op === 'credentials' && this.state === 'login') {
       const account = database.security.credentials(username);
@@ -142,7 +165,8 @@ export class OciPeer {
       case 'open_cursor_limit':
         return database.security.instance.openCursors;
       case 'execute': case 'parse':
-        return this.session.execute(sql, binds.map(decode), { parseOnly: op === 'parse', ociTimeZone: this.ociTimeZone });
+        return this.session.execute(sql, binds.map(decode), { parseOnly: op === 'parse',
+          returnBinds: op === 'execute', ociTimeZone: this.ociTimeZone });
       case 'batch':
         if (rows.length > 1000) throw new OracleError(902, 'too many batch iterations');
         return this.session.executeMany(sql, rows.map(row => row.map(decode)), { autocommit: false });

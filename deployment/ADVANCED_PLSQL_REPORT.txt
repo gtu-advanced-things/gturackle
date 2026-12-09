@@ -1,0 +1,132 @@
+PL/SQL implementation and client verification — 9 December 2026
+
+Current deployment
+  Image: gturackle:plsql-advanced-20261209
+  Endpoint remains 10.9.3.71:1521/STUDENTDB.
+  STUDENT01–STUDENT20 retain their existing credentials and separate databases.
+  Two independent sessions per student; 15-minute network-idle rollback/close.
+  The original OracleDatabase21c VM remains stopped with its files retained.
+
+Implemented in src/plsql.js
+  Simple/searched CASE, local recursive procedures/functions, lexical variables,
+  OUT/INOUT copy-out, explicit and implicit cursor loops, parameterized cursors,
+  OPEN/FETCH/CLOSE and cursor attributes, %TYPE/%ROWTYPE and cursor row types.
+  Records and nested records, associative arrays, nested tables and VARRAYs,
+  constructors and collection methods, independent composite copies, record
+  collection initialization, SELECT INTO records/fields and composite OUTs.
+  EXECUTE IMMEDIATE with INTO and USING IN/OUT/INOUT; dynamic BULK COLLECT.
+  BULK COLLECT/FETCH LIMIT; FORALL ranges, INDICES OF/BETWEEN and VALUES OF;
+  SAVE EXCEPTIONS, SQL%BULK_ROWCOUNT and SQL%BULK_EXCEPTIONS. Error indexes use
+  the iteration ordinal, including sparse collections, as verified on Oracle.
+  PRAGMA EXCEPTION_INIT and mapped exception SQLCODE/RAISE/handlers.
+  Package specifications/bodies, private members, initialization and session
+  state, public package types, schema-qualified calls, EXECUTE grants and state
+  invalidation. Local/package overload resolution for arity, names and supported
+  scalar argument families. Functions can be called from SQL.
+  Weak REF CURSOR types, SYS_REFCURSOR variables, dynamic/static OPEN FOR,
+  procedure OUT cursors and local cursor-returning functions.
+  DBMS_OUTPUT CHARARR and GET_LINES, including named arguments, empty lines,
+  terminal NULL element, partial-read discard semantics and scalar client OUTs.
+
+Other changes
+  src/database.js: catalog version 15 exposes packages, bodies, members, source
+  and arguments. Resolves anchored types and package functions; nested dynamic
+  blocks preserve outer transaction/savepoint state and rollback boundaries.
+  src/security.js: package EXECUTE grants follow program privilege rules.
+  src/sql.js: recognizes procedural PACKAGE, FETCH BULK LIMIT and the supported
+  exception pragma while keeping SQLite-only statements unavailable.
+  src/oci-worker.py: transfers real REF CURSOR rows and metadata to the adapter.
+  src/oci_handshake.py: JDBC REF CURSOR framing and native long-SQL CLR terminator
+  consumption. An exact-byte-length AL32UTF8 statement previously left a zero
+  before the options, shifting every bind and causing ORA-03115 on long blocks.
+  deployment/audit-data.js now also hashes users, password records and grants.
+  New shared fixtures/client tests: test/plsql_advanced_cases.json,
+  test/plsql_advanced_client.py, test/plsql_advanced.test.js,
+  test/JdbcRefCursorTest.java; native_cursor_client.py includes long-block output.
+
+Verification
+  Node: 127 passed, 21 skipped integrations, zero failures. Integrations below
+  run separately. A later run is required if implementation changes again.
+  All 19 shared advanced examples pass on the engine, native OCI 19 and the
+  disposable Oracle 21c reference. Stored-procedure REF CURSOR client output
+  and real successful bulk rows are checked in addition to successful parsing.
+  Native: 94 standalone PL/SQL checks; 57 trigger, 44 materialized-view and 34
+  timestamp checks; prepared/cached DML, bind SELECTs, rollback and scalar OUT.
+  JDBC 19.25, 21.14 and classroom 23.7: protocol, metadata, descriptions,
+  transactions, OUT/INOUT and direct/stored-procedure REF CURSORs passed.
+  Two-session isolation, third-login refusal, idle rollback, keepalive and slot
+  reuse passed with an accelerated 1.8-second timeout.
+  Actual Windows R310-04: PL/SQL Developer 14.0.6, Oracle Client 19.33, LAN test
+  listener. Login and background catalogs, compilation, trigger execution,
+  DBMS_OUTPUT, commit/rollback, metadata and all 19 advanced examples passed.
+  Both basic and advanced command scripts completed with zero command-output
+  ORA errors and clean application exits. DBA_SYNONYMS permission probes return
+  the expected ORA-00942 for this ordinary account; they do not block the GUI.
+  Cloned current student databases migrated 14 -> 15 with matching logical
+  hashes across all 21 files. All 20 original credentials query 328 tables on
+  the candidate image. The final cutover repeated backup, hashes and logins. Both native and Thin
+  authenticated all 20 unchanged student passwords after rollout.
+
+Remaining work — complete Oracle/PLSQL Developer compatibility is not achieved
+  Autonomous transactions; SQL object types and pipelined/table functions;
+  dynamic/static DML RETURNING; broad Oracle supplied-package coverage;
+  debugger/profiler/compiler-error workflows; strong REF CURSOR return types;
+  additional overload/type-resolution cases and transport array binds.
+  Native python-oracledb OUT buffers above 4000 characters can enter a temporary
+  LOB path that currently returns ORA-22275. Native array DML is rejected before
+  writes rather than silently applying only its first iteration.
+  PL/SQL Developer 14.0.1 uses older session/statement calls not fully served by
+  this adapter. Use the verified 14.0.6 client. Experimental partial replies for
+  the old path were removed before deployment.
+  The disposable Oracle container is for comparison only and is stopped when
+  comparison work finishes. It never serves student traffic.
+  R310-02/03 remote agents stopped checking in during earlier direct GUI probes;
+  their owned test-process/file cleanup awaits agent recovery. Later probes use
+  independent scheduled tasks so a GUI wait cannot block the remote agent.
+
+Cutover evidence
+  oracle/plsql-update-2026-12-09/target-before-advanced-plsql-20261209.tar.gz
+  and its SHA-256 file; before-data-security-audit.json and matching
+  after-data-security-audit.json; catalog-migration.log; production-accounts-thin.json
+  and production-accounts-native.json. All 21 databases retain identical logical
+  hashes, including user password records and grants. Student data is 328 tables
+  and 1,087 rows. Listener health and image identity were verified after restart.
+
+Classroom client patch
+  deployment/install-plsql-client.ps1 installs the verified 14.0.6 executable
+  and OCI 19.33 under Program Files\Room310 Classroom Tools, preserving old
+  installed versions. Edited preferences and existing shortcuts receive a
+  .before-gturackle-20261209 backup. Desktop and Start menu launchers select
+  Dual sessions, the new OCI library and the original STUDENTDB LAN endpoint.
+  A PLSQL Developer Classroom shortcut is also available. Existing profiles and
+  saved connection details are retained; no student password is embedded in the
+  installer or launcher. New TNS aliases support STUDENTDB, ORCLPDB1, ORCL and
+  the original 10.9.3.71 hostname entry.
+  R310-06 passed a real GUI test through the installed launcher: query, local
+  collection/cursor, dynamic SQL, output retrieval and clean application exit.
+  This is additional to the 19 advanced GUI examples run on R310-04.
+  The remote_control compatibility policy targets all 14 registered Room310 PCs.
+  At 13:24 Tbilisi time, R310-06, R310-09 and R310-12 completed revision 4.
+  The other 11 await a new agent check-in; R310-07 went offline during its TLS
+  repair. Its latest compatible download fix is queued.
+  R310-12's UTC clock was about five hours behind. Windows Time was started and
+  resynchronization requested; its clock then matched the server and TLS passed.
+  Older Windows curl 7.79 rejects the server's IP-address certificate. The
+  installer bootstraps a SHA-256-pinned official curl 8.23 package for older
+  clients. TLS certificate and host verification stay enabled. Its authenticated
+  file downloads use a temporary config limited to SYSTEM/Administrators, which
+  is removed afterward; a separate real download test verified the hash and
+  zero remaining temporary config files.
+  Installer ZIPs are served by the existing authenticated remote_control file
+  service in static-files/gturackle-client. No student data or passwords are in
+  those archives. Temporary public HTTP/packet proxies and disposable test
+  database containers have been stopped. The cloned student-data test volume
+  has been removed. Automatic cleanup of owned Windows test files/processes is
+  queued for R310-02/03/04/08 when their agents return.
+
+Vendor sources used for the client artifacts
+  https://www.allroundautomations.com/files/plsqldev1406x64.msi
+  https://www.oracle.com/database/technologies/instant-client/winx64-64-downloads.html
+  https://curl.se/windows/
+  The curl Schannel revocation behavior is documented at:
+  https://curl.se/docs/manpage.html#--ssl-revoke-best-effort

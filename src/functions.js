@@ -342,6 +342,14 @@ export function scalarFunctions(numeric) {
       const first = String.fromCodePoint(input.codePointAt(0));
       return Buffer.from(first).reduce((result, byte) => result * 256 + byte, 0);
     }),
+    NCHR: varargs(1, 1, value => {
+      if (value === null) return null;
+      const code = Math.trunc(Number(numeric(value)));
+      const unit = code & 0xffff;
+      if (code < 0 || code > 0xffff_ffff || unit >= 0xd800 && unit <= 0xdfff) fail(29275, 'partial multibyte character');
+      return String.fromCharCode(unit);
+    }),
+    NCHAR_LENGTHB: value => value === null ? null : Buffer.byteLength(String(value), 'utf16le'),
     CHR: varargs(1, 1, value => {
       if (value === null) return null;
       const code = Math.trunc(Number(numeric(value)));

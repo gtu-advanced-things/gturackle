@@ -4,5 +4,9 @@
 !LICENSE
 !src/
 !src/*.js
+!src/*.py
+!deployment/
+!deployment/*.js
+!deployment/Dockerfile
 !docs/
 !docs/classroom.sql

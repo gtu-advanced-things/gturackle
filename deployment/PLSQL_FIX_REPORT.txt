@@ -1,0 +1,92 @@
+Historical first-stage report. For the 9 December implementation, client tests,
+remaining limitations and current rollout see ADVANCED_PLSQL_REPORT.txt.
+
+PL/SQL Developer integration — 8 December 2026
+
+Current deployment
+  Image: gturackle:plsql-integration-20261208
+  Endpoint: 10.9.3.71:1521/STUDENTDB
+  STUDENT01–STUDENT20 retain their original passwords.
+  Original OracleDatabase21c VM remains stopped and its disks are retained.
+  Two independent sessions per student; third login rejected with ORA-00018.
+  Fifteen-minute network idle timeout rolls back outstanding work, closes the
+  database handle and terminates the connection's Python adapter. Pings reset
+  the idle timeout. PL/SQL Developer should use Dual session mode.
+
+Changes included in the deployed image
+  src/oci_handshake.py:
+    Keeps native OCI, Python Thin and JDBC framing separate; retains the JDBC
+    19/21/23 fixes (ANO/authentication, field version, binds, sequence and cursor
+    identity). Windows x64 uses the supported native TTC ABI. OUT string replies
+    use the proper Linux/Windows indicator layouts. Short all-OUT cached calls
+    decode correctly.
+  src/oci_metadata.py:
+    Implements TTC 98 statement descriptions without executing the SQL. JDBC's
+    catalog cursor block for getColumns uses actual visible table metadata.
+  src/oci_cursors.py:
+    Tracks prepared native SELECT/DML statements, their binds and cursor ids;
+    supports cached executions and fetching. Defers SELECT rows until defines
+    are installed. Handles short EXEC and reexecute/fetch calls. Cursor close
+    clears cached state and bounded pending results prevent unbounded growth.
+  src/oci-worker.py and src/oci.js:
+    Return actual scalar OUT/INOUT values to clients. Keep query diagnostics
+    redacted and enforce handshake deadlines.
+  src/server.js:
+    Keeps authenticated username routing for STUDENTDB. Adds configurable
+    maxSessionsPerDatabase and idleTimeoutMs, independent database handles,
+    bounded pending handshakes and session-open/close/idle diagnostics. Default
+    library behavior remains one connection; classroom startup selects two.
+  src/database.js:
+    Version 14 catalog migration adds visible JDBC index/column metadata, real
+    current-session V$SESSION, DB-link catalogs, object identifiers and table
+    metadata fields. Supports USERENV identifiers, ANALYZE and the interpreted
+    PL/SQL session compiler settings used by PL/SQL Developer. Returns runtime
+    OUT bindings only after a successful procedural statement.
+  src/plsql.js:
+    Implements client bind assignments, scalar OUT/INOUT copy-out and session
+    DBMS_OUTPUT enable/disable/put/put_line/new_line/get_line. Enforces byte and
+    line limits, correct empty-line status and session-local buffers. Supports
+    SYS-qualified package calls used by the client and DBMS_STATS catalog calls.
+  src/functions.js and src/sql.js:
+    Implements national NCHR values and their byte-length metadata. Quotes
+    dictionary DEFERRED/DEFERRABLE columns correctly in JDBC metadata queries.
+  deployment/start.js, Dockerfile and compose.yaml:
+    Reproducible image/startup, external volume retained, native listener on
+    published port 1521 and internal Thin listener on 1522.
+  deployment/audit-data.js and migrate-catalog.js:
+    Read-only logical hashes of each database and offline catalog migration.
+
+Verification completed
+  Node suite: 113 passed, 21 integration tests skipped, zero failures. Native
+  integration tests below were run separately rather than counted as skipped.
+  Native OCI: 25 prepared inserts, bound SELECT with prefetch disabled, cursor
+  reuse, cached reexecute/fetch, rollback, scalar OUT and DBMS_OUTPUT.
+  Independent sessions: uncommitted rows invisible to the second connection,
+  first session retained, third session rejected, idle transaction rolled back,
+  active keepalive retained and closed session slot reused. Idle test used an
+  accelerated 1.8-second limit; production is 15 minutes.
+  Standalone PL/SQL: 94 checks. Triggers: 57. Materialized views: 44.
+  Timestamps: 34. JDBC 19.25, 21.14 and the classroom's exact 23.7 driver all
+  passed protocol and schema/table/column/key/index/procedure metadata tests,
+  PreparedStatement.getMetaData, OUT/INOUT, transactions and error handling.
+  Actual R310-08 PL/SQL Developer 14.0.6 with Oracle Client 19: login, catalog
+  initialization, SELECT USER and SELECT 42 passed; command file exited cleanly.
+  Extended GUI compilation/output tests remain in progress. The remote agent
+  stopped reporting during an extended probe; recovery and cleanup are pending.
+
+Data preservation
+  Quiesced backup: oracle/migration-2026-12-08/
+    target-before-plsql-integration-20261208.tar.gz and .sha256
+  before-plsql-data-audit.json and after-plsql-data-audit.json match across all
+  21 databases. Student data: 328 tables, 1,087 rows. Views, routines, triggers,
+  sequences, synonyms and table contents were included in the logical hashes.
+  plsql-production-account-verification.json: all 20 unchanged credentials
+  authenticated and queried their schemas successfully after deployment.
+
+Further language work (not included in the deployed image above)
+  User requested keeping gturackle and implementing missing language features.
+  CASE, dynamic SQL, explicit/implicit cursors, anchored types, records,
+  collections, bulk operations and local subprograms are under active testing.
+  A disposable Oracle 21c Docker database is used only as the comparison engine.
+  Packages and the remaining compatibility gaps still require implementation
+  and verification. This report does not claim complete Oracle compatibility.

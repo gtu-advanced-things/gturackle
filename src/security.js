@@ -584,7 +584,7 @@ export class Security {
     const object = session.resolve(target, 0, { dictionary: true, follow: true, sequences: true, programs: true });
     if (object.end !== target.length) fail(933);
     const relation = object;
-    const program = ['procedure', 'function'].includes(relation.type);
+    const program = ['procedure', 'function', 'package'].includes(relation.type);
     if (!relation) fail(942);
     const { owner, logical: name } = object;
     const context = session.permissions;

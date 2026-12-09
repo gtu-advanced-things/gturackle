@@ -155,13 +155,19 @@ export function checkTokens(tokens) {
   const boundaries = ['SELECT', 'WHERE', 'GROUP', 'HAVING', 'ORDER', 'UNION', 'INTERSECT', 'EXCEPT', 'FETCH', 'OFFSET'];
   const createTarget = keyword(tokens[1], 'OR') && keyword(tokens[2], 'REPLACE') ? tokens[3] : tokens[1];
   const procedural = keyword(tokens[0], 'BEGIN') || keyword(tokens[0], 'DECLARE') ||
-    keyword(tokens[0], 'CREATE') && (keyword(createTarget, 'PROCEDURE') || keyword(createTarget, 'FUNCTION') || keyword(createTarget, 'TRIGGER'));
+    keyword(tokens[0], 'CREATE') && (keyword(createTarget, 'PROCEDURE') || keyword(createTarget, 'FUNCTION') || keyword(createTarget, 'TRIGGER') || keyword(createTarget,'PACKAGE'));
   for (const [index, token] of tokens.entries()) {
     if (symbol(token, '%') && !procedural) fail(911, undefined, token.offset);
     if (identifier(token) && rejectedNames.test(token.value)) fail(942, undefined, token.offset);
     const identityLimit = keyword(token, 'LIMIT') && keyword(tokens[0], 'ALTER') && keyword(tokens[1], 'TABLE') &&
       keyword(tokens[index - 2], 'START') && keyword(tokens[index - 1], 'WITH') && keyword(tokens[index + 1], 'VALUE');
-    if (token.kind === 'word' && sqliteKeywords.has(token.value) && !identityLimit) fail(933, undefined, token.offset);
+    const cursorLimit = procedural && keyword(token, 'LIMIT') && (() => {
+      const statement=tokens.slice(0,index);const start=statement.findLastIndex(t=>symbol(t,';'))+1;
+      const fetch=statement.findLastIndex(t=>keyword(t,'FETCH'));
+      return fetch>=start && statement.slice(fetch+1).some(t=>keyword(t,'BULK'));
+    })();
+    const exceptionPragma = procedural && keyword(token, 'PRAGMA') && keyword(tokens[index + 1], 'EXCEPTION_INIT');
+    if (token.kind === 'word' && sqliteKeywords.has(token.value) && !identityLimit && !cursorLimit && !exceptionPragma) fail(933, undefined, token.offset);
     if (token.kind === 'identifier' && !token.value) fail(904, undefined, token.offset);
     if (token.kind === 'string' && rejectedNames.test(token.value)
         && (['FROM', 'JOIN'].some(word => keyword(tokens[index - 1], word))
@@ -840,10 +846,11 @@ function compoundWithDuplicates(tokens, user) {
 
 export const dictionaryViews = Object.freeze([
   'DUAL', 'ALL_USERS', 'USER_TABLES', 'ALL_TABLES', 'USER_TAB_COLUMNS', 'ALL_TAB_COLUMNS', 'USER_OBJECTS', 'ALL_OBJECTS',
-  'USER_VIEWS', 'USER_INDEXES', 'USER_IND_COLUMNS', 'USER_CONSTRAINTS', 'ALL_CONSTRAINTS',
+  'USER_VIEWS', 'USER_INDEXES', 'ALL_INDEXES', 'DBA_INDEXES', 'USER_IND_COLUMNS', 'ALL_IND_COLUMNS', 'DBA_IND_COLUMNS', 'USER_CONSTRAINTS', 'ALL_CONSTRAINTS',
   'USER_TAB_COMMENTS', 'ALL_TAB_COMMENTS', 'DBA_TAB_COMMENTS', 'USER_COL_COMMENTS', 'ALL_COL_COMMENTS', 'DBA_COL_COMMENTS',
   'USER_MVIEW_COMMENTS', 'ALL_MVIEW_COMMENTS', 'DBA_MVIEW_COMMENTS',
-  'USER_CONS_COLUMNS', 'ALL_CONS_COLUMNS', 'NLS_SESSION_PARAMETERS', 'V$VERSION', 'V$PARAMETER', 'V$SYSTEM_PARAMETER', 'V$INSTANCE',
+  'USER_CONS_COLUMNS', 'ALL_CONS_COLUMNS', 'NLS_SESSION_PARAMETERS', 'V$VERSION', 'V$SESSION', 'V$PARAMETER', 'V$SYSTEM_PARAMETER', 'V$INSTANCE',
+  'USER_DB_LINKS', 'ALL_DB_LINKS', 'DBA_DB_LINKS',
   'DBA_USERS', 'USER_USERS', 'DBA_ROLES', 'DBA_ROLE_PRIVS', 'USER_ROLE_PRIVS', 'DBA_SYS_PRIVS', 'USER_SYS_PRIVS',
   'DBA_TAB_PRIVS', 'ALL_TAB_PRIVS', 'USER_TAB_PRIVS', 'DBA_COL_PRIVS', 'ALL_COL_PRIVS', 'USER_COL_PRIVS',
   'SESSION_ROLES', 'SESSION_PRIVS', 'ROLE_ROLE_PRIVS', 'ROLE_SYS_PRIVS', 'ROLE_TAB_PRIVS', 'V$PWFILE_USERS',
@@ -871,6 +878,7 @@ const functionNames = new Map([
   ['TO_TIMESTAMP_TZ', 'ORA_LITE_TO_TIMESTAMP_TZ'],
   ['SUBSTR', 'ORA_LITE_SUBSTR'],
   ['SYS_CONTEXT', 'ORA_LITE_SYS_CONTEXT'],
+  ['USERENV', 'ORA_LITE_USERENV'],
   ['MOD', 'ORA_LITE_MOD'],
   ['ROUND', 'ORA_LITE_ROUND'],
   ['TRUNC', 'ORA_LITE_TRUNC'],
@@ -878,7 +886,7 @@ const functionNames = new Map([
 ]);
 for (const name of ['SUM', 'AVG', 'ADD_MONTHS', 'LAST_DAY', 'MONTHS_BETWEEN', 'NVL2', 'DECODE', 'GREATEST', 'LEAST',
   'TO_CLOB', 'TO_NCLOB', 'TO_BLOB', 'EMPTY_CLOB', 'EMPTY_BLOB',
-  'UPPER', 'LOWER', 'INITCAP', 'LENGTHB', 'LPAD', 'RPAD', 'INSTR', 'REPLACE', 'TRANSLATE', 'ASCII', 'CHR',
+  'UPPER', 'LOWER', 'INITCAP', 'LENGTHB', 'LPAD', 'RPAD', 'INSTR', 'REPLACE', 'TRANSLATE', 'ASCII', 'CHR', 'NCHR',
   'SIGN', 'HEXTORAW', 'RAWTOHEX', 'REGEXP_LIKE']) {
   functionNames.set(name, 'ORA_LITE_' + name);
 }
@@ -929,7 +937,9 @@ export function translate(input, user, { query = false, result = false } = {}) {
       continue;
     }
     const token = tokens[index];
-    const operator = symbol(token, '^=') || symbol(token) ? '<>' : literalSql(token);
+    const operator = symbol(token, '^=') || symbol(token) ? '<>'
+      : symbol(tokens[index - 1], '.') && ['DEFERRABLE', 'DEFERRED'].includes(token.value)
+        ? quoteName(token.value) : literalSql(token);
     if (keyword(token, 'MINUS')) rendered.push('EXCEPT');
     else if (keyword(token, 'UNIQUE') && keyword(tokens[index - 1], 'SELECT')) rendered.push('DISTINCT');
     else rendered.push(operator);
@@ -1109,9 +1119,16 @@ function atom(tokens, index, user) {
     const system = token.value === 'SYS' && isDictionary(tokens[index + 2].value);
     const own = token.value === user;
     if (source && !system && !own) fail(942, undefined, token.offset);
-    return { sql: tokens.slice(own || system ? index + 2 : index, end).map(literalSql).join(' '), end };
+    return { sql: tokens.slice(own || system ? index + 2 : index, end).map(part => ['DEFERRABLE', 'DEFERRED'].includes(part.value) ? quoteName(part.value) : literalSql(part)).join(' '), end };
   }
   if (symbol(next, '(') && token.kind === 'word' && !valueWords.has(token.value)) {
+    if (keyword(token, 'LENGTHB') && keyword(tokens[index + 2], 'NCHR') && symbol(tokens[index + 3], '(')) {
+      const close = closingParen(tokens, index + 1);
+      const innerClose = closingParen(tokens, index + 3);
+      if (innerClose === close - 1) return {
+        sql: 'ORA_LITE_NCHAR_LENGTHB(' + translate(tokens.slice(index + 2, close), user) + ')', end: close + 1
+      };
+    }
     if (keyword(token, 'DECODE') || keyword(token, 'NVL')) {
       const close = closingParen(tokens, index + 1);
       const args = splitTopLevel(tokens.slice(index + 2, close));

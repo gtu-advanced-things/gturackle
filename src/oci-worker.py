@@ -15,13 +15,14 @@ from seerdb.common.sqltext import placeholder_count
 from seerdb.common.tns import ColumnMeta, decode_auth_oci, decode_auth_head, is_version_call_oci
 from seerdb.common.types import DbZoneDatetime
 from seerdb.common.tns_consts import FIELD_VERSION_21_1, TTI_FUN, TTI_VERSION
-from seerdb.server.backend import BackendError, BindVar, Capability, LtzValue, Result, SessionInfo
+from seerdb.server.backend import BackendError, BindVar, Capability, CursorResult, LtzValue, Result, SessionInfo
 from seerdb.server.framing import PacketStream
 from seerdb.server.identity import IDENTITY_21
 from seerdb.server import session as wire_session
 
 from oci_cursors import DescribedCursors
 from oci_lobs import OciLobReads
+from oci_handshake import CompatiblePacketStream, decode_auth_head as decode_client_auth_head, install as install_handshake
 
 
 def call(operation, **fields):
@@ -39,7 +40,7 @@ def call(operation, **fields):
 def encode(value):
     bind_type = None
     if isinstance(value, BindVar):
-        if value.array_size or value.csfrm == 2 or value.tns_type not in (1, 2, 12, 23, 96, 180, 181, 231):
+        if value.array_size or value.csfrm == 2 or value.tns_type not in (1, 2, 12, 23, 96, 102, 180, 181, 231):
             raise BackendError("unsupported bind datatype", ora_code=902)
         bind_type = value.tns_type
         value = value.value
@@ -80,6 +81,10 @@ def decode(value, kind):
     if value is None:
         return None
     if isinstance(value, dict):
+        if "cursor" in value:
+            result = value["cursor"]
+            columns = [column(info) for info in result["columns"]]
+            return CursorResult(columns, [tuple(decode(cell, meta.data_type) for cell, meta in zip(row, columns)) for row in result["rows"]])
         if "raw" in value:
             return base64.b64decode(value["raw"])
         value = int(value["integer"])
@@ -109,9 +114,11 @@ class Backend:
     def __init__(self, config):
         self.config = config
         self.auth_mode = None
+        self.phase = 'handshake'
 
     def authenticate(self, username):
         self.login_name = username
+        self.phase = 'authentication'
         return call("credentials", username=username)
 
     def refuse_connect(self, service, instance):
@@ -125,6 +132,7 @@ class Backend:
 
     def open_session(self, _attributes):
         call("open", mode=self.auth_mode, timeZone=self.auth_time_zone)
+        self.phase = 'authenticated'
 
     def session_info(self):
         return SessionInfo(session_id=self.config["id"], serial_num=1,
@@ -136,7 +144,9 @@ class Backend:
         columns = [column(info) for info in result["columns"]]
         rows = [tuple(decode(value, meta.data_type) for value, meta in zip(row, columns))
                 for row in result["rows"]]
-        return Result(columns, rows, result["count"])
+        outputs = [decode(value, bind.tns_type if isinstance(bind, BindVar) else 1)
+                   for value, bind in zip(result.get('outBinds', []), binds)]
+        return Result(columns, rows, result["count"], out_binds=outputs)
 
     def describe(self, sql):
         result = call("parse", sql=sql, binds=[None] * placeholder_count(sql))
@@ -163,7 +173,7 @@ class Backend:
 
 def set_login_mode(original, backend):
     def open_session(stream, peer, native, body, field_version, service_name=None):
-        auth = decode_auth_oci(body) if native else decode_auth_head(body, field_version)[0]
+        auth = decode_auth_oci(body) if native else decode_client_auth_head(body, field_version)[0]
         backend.auth_time_zone = None
         if native:
             for pair in auth["pairs"]:
@@ -183,12 +193,19 @@ def set_login_mode(original, backend):
 if __name__ == "__main__" and "--check" not in sys.argv:
     config = json.loads(sys.stdin.readline())
     with socket.socket(fileno=3) as peer:
+        install_handshake()
         DescribedCursors().install()
         OciLobReads().install()
         wire_session.is_version_call_oci = oci_version_request
         backend = Backend(config)
         wire_session._open_backend_session = set_login_mode(wire_session._open_backend_session, backend)
         try:
-            wire_session.serve_session(PacketStream(peer), backend, field_version=FIELD_VERSION_21_1)
-        except (EOFError, ConnectionError, TimeoutError, InterfaceError):
+            wire_session.serve_session(CompatiblePacketStream(peer), backend, field_version=FIELD_VERSION_21_1)
+        except InterfaceError as exc:
+            match = re.search(r'ORA-([0-9]{5})', str(exc))
+            detail = re.sub(r"'[^']*'|\"[^\"]*\"", '[redacted]', str(exc))[:240]
+            print(json.dumps({'event':'native_protocol_error','phase':backend.phase,
+                              'code':int(match[1]) if match else None,
+                              'kind':type(exc).__name__, 'detail':detail}), file=sys.stderr, flush=True)
+        except (EOFError, ConnectionError, TimeoutError):
             pass

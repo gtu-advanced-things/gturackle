@@ -1,0 +1,147 @@
+Classroom deployment — 8 December 2026
+
+Connection settings
+  Host: 10.9.3.71
+  Port: 1521
+  Service name: STUDENTDB
+  Users: STUDENT01 through STUDENT20
+  Passwords: unchanged from the original Oracle student credentials.
+  Use Service name, not SID. Local connections can use 127.0.0.1.
+
+The shared STUDENTDB service routes each login to its private database file.
+Two simultaneous connections are allowed per student. Each has an independent
+transaction, session settings and output buffer. A third login receives ORA-00018.
+Connections close after 15 minutes without network activity; uncommitted work is
+rolled back. Active client pings count as activity. Disconnection releases the
+Python adapter process and database connection. STUDENT01–STUDENT20 are also direct
+services. Passwords, host, port, service and volume remain unchanged.
+
+PL/SQL Developer should use Preferences > Oracle > Connection > Session Mode >
+Dual session, or launch plsqldev.exe sessionmode=dual. Its startup catalog loader
+may use the second connection without disconnecting the main session. The
+Database field is 10.9.3.71:1521/STUDENTDB, Connect as: Normal.
+
+Runtime
+  Project: /home/sdato/Documents/oracle_server/gturackle
+  Container: gturackle
+  Image: gturackle:plsql-advanced-20261209
+  Volume: gturackle-classroom-data-final (external persistent Docker volume)
+  Compose file: deployment/compose.yaml
+  Restart policy: unless-stopped; local logs rotate at 1 MiB, four files.
+
+From the project directory:
+  docker compose -f deployment/compose.yaml ps
+  docker compose -f deployment/compose.yaml up -d
+  docker compose -f deployment/compose.yaml restart
+  docker compose -f deployment/compose.yaml stop
+  docker logs --tail 50 gturackle
+
+Login diagnostics record remote IP, requested service, account, authentication
+result and same-account session replacement. SQL errors include the Oracle code
+and a SQL hash; SQL text, bind values and passwords are not logged. Capturing an
+actual affected client retry is still necessary to confirm its specific failure.
+
+Source VM
+  OracleDatabase21c is shut down; its configuration, disks and snapshots remain.
+  /home/sdato/Downloads/OracleDatabase21c_v5/OracleDatabase21c.vbox
+  Source Oracle was cleanly shut down before the VM powered off.
+  No source tables, users, data files or recycle-bin entries were deleted.
+  VirtualBox VM autostart was already disabled.
+
+Migration scope
+  328 current student tables / 1,087 rows, including empty exercise tables.
+  290 indexes, 793 constraints, 10 views, 7 synonyms, 8 standalone sequences,
+  33 current identity columns, 2 triggers, 1 function and 2 table comments.
+  STUDENT18–STUDENT20 are empty accounts with their original passwords.
+  STUDENT21–STUDENT30 were excluded at the user's request.
+  Dropped tables and their data were excluded at the user's request. Temporary
+  migration volumes containing their copies were removed. The final archive
+  and volume backup contain current data only.
+
+ORDS_METADATA has 30 current tables / 22 rows on service ORCLPDB1, accessible
+to the target SYSTEM administrator. Their row values were verified.
+ORDS's Oracle packages cannot run in this emulator. Their source is preserved
+under /var/lib/gturackle/archive/ords-export.json and source-archive.db.
+The original full Oracle installation is retained in the stopped source VM.
+
+Compatibility adaptations
+  The current PLAN_TABLE.OTHER LONG column maps to CLOB; both values are NULL.
+  Trigger SELECT sequence.NEXTVAL INTO :NEW.id statements use equivalent
+  assignments because the emulator's parser requires that form.
+  Physical Oracle tablespace/storage clauses are not replayed. Supported
+  student grants and quotas are mapped to the emulator's USERS tablespace.
+  CREATE TYPE, Oracle password profiles and the Oracle session-cleanup scheduler
+  are outside the emulator's supported scope. STUDENT05's captured additional
+  privileges are retained inside its isolated backend.
+  Native SQL*Plus/Python, JDBC 19/21/23 and PL/SQL Developer 14.0.6 login and
+  command-window queries were tested. Extended GUI/language checks are ongoing.
+
+Local patches
+  src/server.js and src/oci.js add authenticated username routing for STUDENTDB.
+  src/database.js accepts the SQL*Plus module-initialization input bind.
+  The Docker extension enables the project's native client adapter on port
+  1521; it accepts both native clients and Python Thin. The secondary Thin
+  listener on container port 1522 is not published.
+  Original upstream commit: 7653204c13ed31ac264674d36f62d29361c7605a
+  Build the base image, then the extension, from this checkout:
+    docker build -t gturackle:migration-20261208 .
+    docker build -f deployment/Dockerfile -t gturackle:plsql-advanced-20261209 .
+  Do not run the import script on an initialized volume; it refuses replacement.
+
+Private evidence and backup
+  /home/sdato/Documents/oracle_server/oracle/migration-2026-12-08/
+  student_credentials.csv: the 20 original student passwords and connection data.
+  students-export.json: current student data and metadata, no dropped tables.
+  ords-export.json: current ORDS data and Oracle package source.
+  gturackle-precutover-backup.tar.gz: quiesced snapshot of the final target volume.
+  Source export checksums and the backup checksum are recorded next to the files.
+  deployment.json inside the volume contains target admin credentials and keys.
+  All credentials and backups must remain private; none were committed upstream.
+
+Backup a future state by stopping the listener, archiving the external volume
+to a new private file, and starting it again. Preserve all files in the volume.
+The included pre-cutover backup does not contain later student changes.
+
+Rollback to Oracle
+  Stop gturackle before starting OracleDatabase21c: both use host port 1521.
+  Retain a fresh target backup first. Changes made after cutover exist only in
+  gturackle and need a separate reverse migration before switching back.
+  The final export opened STUDENTDB and ORCLPDB1 read-only. If they reopen
+  read-only on Oracle startup, an Oracle SYSDBA must close and reopen each PDB
+  READ WRITE before allowing student writes. Root SSH remains configured on
+  host port 2223 when the VM is running; see oracle/SSH_ACCESS.md.
+
+Protocol and PL/SQL integration update (8 December 2026)
+  See deployment/PLSQL_FIX_REPORT.txt for the historical first-stage evidence.
+  The previous JDBC fixes remain included. TTC 98 statement metadata, JDBC
+  getColumns/getProcedures/index metadata, native cached DML/SELECT, Windows OCI
+  handshake and OUT strings now have regression coverage. Initial PL/SQL session
+  metadata and compiler settings are supported. DBMS_OUTPUT scalar calls and
+  client OUT/INOUT assignments are implemented.
+  21 database hashes matched before and after the catalog migration (version 14).
+  The original 20 accounts/passwords passed login and query checks after rollout.
+  Backup: target-before-plsql-integration-20261208.tar.gz and its SHA-256.
+
+  gturackle is an Oracle compatibility implementation, not an Oracle engine.
+  Additional language features are being implemented and tested separately;
+  production must not be described as supporting every Oracle PL/SQL feature.
+
+Advanced PL/SQL update (9 December 2026)
+  Current change list, tests and remaining gaps: deployment/ADVANCED_PLSQL_REPORT.txt.
+  Catalog version 15; packages, cursors, collections, dynamic SQL, bulk operations,
+  REF CURSORs and DBMS_OUTPUT GET_LINES are now deployed. All 19 shared examples
+  passed in actual PL/SQL Developer 14.0.6 on R310-04, native OCI and Oracle 21c.
+  PL/SQL Developer 14.0.1 uses an older protocol path; use verified 14.0.6.
+  Every Oracle feature is not yet implemented: see the remaining-work list.
+  The quiesced backup and matching data/credential/grant hashes are in
+  oracle/plsql-update-2026-12-09/. Both Thin and native OCI verified all 20
+  unchanged student credentials after rollout; 328 student tables are visible.
+  The Oracle comparison Docker container is stopped; the original VM stays off.
+
+Classroom client rollout (9 December 2026)
+  Use PLSQL Developer Classroom, or the updated PL/SQL Developer shortcuts.
+  Verified client: 14.0.6.1988 with Oracle Instant Client 19.33. Existing
+  preference/shortcut backups end in .before-gturackle-20261209.
+  The remote_control client-compatibility policy is assigned to all 14 Room310
+  PCs. R310-06/09/12 completed the update; 11 unavailable agents remain queued.
+  Rollout and pending cleanup details are in ADVANCED_PLSQL_REPORT.txt.

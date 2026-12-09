@@ -692,6 +692,9 @@ function selectHint(first, second, rest, star, source) {
     }
     if (symbol(second, '(') && ['COUNT', 'SUM', 'AVG', 'EXTRACT', 'MOD', 'TO_NUMBER', 'LENGTH', 'LENGTHB', 'SIGN', 'ASCII']
         .some(name => keyword(first, name)) && symbol(rest.at(-1), ')')) return { type: 2, size: 22 };
+    if (keyword(first, 'NCHR') && symbol(second, '(') && symbol(rest.at(-1), ')')) {
+      return { type: 1, size: 4, charsetForm: 2 };
+    }
     const temporal = timestampHint(first, second, rest);
     if (temporal) return temporal;
     if (symbol(second, '(')) {
@@ -759,9 +762,29 @@ const physicalObjects = [...physicalDictionary, ...securityTables, 'ORA_LITE_CON
 const visibleObjects = `name NOT LIKE 'sqlite\\_%' ESCAPE '\\' AND UPPER(name) NOT IN (${physicalObjects.map(quoteString).join(', ')})`;
 const catalogViews = {
   ...commentsViews,
+  DB_LINKS: {
+    fields: 's.NAME AS DB_LINK, NULL AS USERNAME, NULL AS HOST, NULL AS CREATED',
+    source: "FROM (SELECT NULL AS OWNER, NULL AS NAME, 'database link' AS type) s WHERE 0"
+  },
   TABLES: {
-    fields: "NAME AS TABLE_NAME, 'USERS' AS TABLESPACE_NAME, 'VALID' AS STATUS, NULL AS NUM_ROWS, 'N' AS TEMPORARY",
+    fields: "NAME AS TABLE_NAME, 'USERS' AS TABLESPACE_NAME, 'VALID' AS STATUS, NULL AS NUM_ROWS, NULL AS BLOCKS, 'N' AS TEMPORARY",
     source: "FROM ORA_LITE_RELATIONS s WHERE type='table'"
+  },
+  INDEXES: {
+    fields: `ix.NAME AS INDEX_NAME, s.NAME AS TABLE_NAME, s.OWNER AS TABLE_OWNER,
+      'NORMAL' AS INDEX_TYPE, CASE p."unique" WHEN 1 THEN 'UNIQUE' ELSE 'NONUNIQUE' END AS UNIQUENESS,
+      'VALID' AS STATUS, 'N' AS GENERATED, NULL AS DISTINCT_KEYS, NULL AS LEAF_BLOCKS`,
+    source: `FROM ORA_LITE_RELATIONS ix JOIN ORA_LITE_RELATIONS s ON s.PHYSICAL=ix.tbl_name
+      JOIN pragma_index_list(s.PHYSICAL) p ON p.name=ix.PHYSICAL
+      WHERE ix.type='index' AND p.origin='c'`
+  },
+  IND_COLUMNS: {
+    fields: `ix.NAME INDEX_NAME, s.NAME TABLE_NAME, ix.OWNER INDEX_OWNER, s.OWNER TABLE_OWNER,
+      c.name COLUMN_NAME, c.seqno+1 COLUMN_POSITION,
+      CASE c."desc" WHEN 1 THEN 'DESC' ELSE 'ASC' END DESCEND, ORA_LITE_TYPE(t.type, 'size') COLUMN_LENGTH`,
+    source: `FROM ORA_LITE_RELATIONS ix JOIN ORA_LITE_RELATIONS s ON s.PHYSICAL=ix.tbl_name
+      JOIN pragma_index_xinfo(ix.PHYSICAL) c JOIN pragma_table_info(s.PHYSICAL) t ON t.cid = c.cid
+      WHERE ix.type='index' AND c."key"`
   },
   OBJECTS: {
     fields: `NAME AS OBJECT_NAME, UPPER(type) AS OBJECT_TYPE, CASE
@@ -790,12 +813,20 @@ const catalogViews = {
 };
 const declarations = `
   CREATE VIEW DUAL AS SELECT CAST('X' AS CHAR(1)) AS DUMMY;
+  CREATE VIEW V$SESSION AS SELECT ORA_LITE_SESSION_ID() AS SID, 1 AS "SERIAL#",
+    ORA_LITE_SESSION_ID() AS AUDSID, ORA_LITE_USER() AS USERNAME,
+    ORA_LITE_SYS_CONTEXT('USERENV','CURRENT_SCHEMA') AS SCHEMANAME,
+    'ACTIVE' AS STATUS, 'USER' AS TYPE,
+    ORA_LITE_SYS_CONTEXT('USERENV','MODULE') AS MODULE,
+    ORA_LITE_SYS_CONTEXT('USERENV','ACTION') AS ACTION,
+    ORA_LITE_SYS_CONTEXT('USERENV','CLIENT_INFO') AS CLIENT_INFO;
   CREATE VIEW ORA_LITE_RELATIONS AS
     SELECT name PHYSICAL, ORA_LITE_OWNER(name) OWNER, ORA_LITE_OBJECT_NAME(name) NAME, type, sql, tbl_name, rootpage
     FROM main.sqlite_schema WHERE type IN ('table','view','index') AND ${visibleObjects}
     UNION ALL SELECT NULL,OWNER,NAME,'synonym',NULL,NULL,NULL FROM ORA_LITE_SYNONYMS
     UNION ALL SELECT NULL,OWNER,NAME,'sequence',NULL,NULL,NULL FROM ORA_LITE_SEQUENCES
     UNION ALL SELECT NULL,OWNER,NAME,LOWER(KIND),NULL,NULL,NULL FROM ORA_LITE_PROGRAMS
+    UNION ALL SELECT NULL,OWNER,NAME,'package body',NULL,NULL,NULL FROM ORA_LITE_PROGRAMS WHERE KIND='PACKAGE' AND json_type(PLAN,'$.body')='object'
     UNION ALL SELECT NULL,OWNER,NAME,'materialized view',NULL,NULL,NULL FROM ORA_LITE_MVIEWS
     UNION ALL SELECT NULL,OWNER,NAME,'trigger',NULL,NULL,NULL FROM ORA_LITE_TRIGGERS;
   ${Object.entries(catalogViews).map(([name, { fields, source }]) => `
@@ -803,24 +834,13 @@ const declarations = `
     CREATE VIEW ${catalogAliases.get('ALL_' + name) ?? 'ALL_' + name} AS SELECT s.OWNER, ${fields} ${source} AND ${name === 'MVIEW_COMMENTS' ? 'ORA_LITE_VISIBLE(s.OWNER,s.NAME)' : `CASE s.type WHEN 'synonym' THEN ORA_LITE_SYNONYM_VISIBLE(s.OWNER,s.NAME)
       WHEN 'sequence' THEN ORA_LITE_SEQ_VISIBLE(s.OWNER,s.NAME)
       WHEN 'function' THEN ORA_LITE_PROGRAM_VISIBLE(s.OWNER,s.NAME)
+      WHEN 'package' THEN ORA_LITE_PROGRAM_VISIBLE(s.OWNER,s.NAME)
+      WHEN 'package body' THEN ORA_LITE_PROGRAM_VISIBLE(s.OWNER,s.NAME)
       WHEN 'procedure' THEN ORA_LITE_PROGRAM_VISIBLE(s.OWNER,s.NAME) ELSE ORA_LITE_VISIBLE(s.OWNER,s.NAME) END`};
     CREATE VIEW ${catalogAliases.get('DBA_' + name) ?? 'DBA_' + name} AS SELECT s.OWNER, ${fields} ${source};`).join(' ')}
   CREATE VIEW USER_VIEWS AS
     SELECT NAME AS VIEW_NAME, 'N' AS EDITIONING_VIEW, 'N' AS READ_ONLY,
            'DEFINER' AS BEQUEATH FROM ORA_LITE_RELATIONS WHERE type='view' AND OWNER=ORA_LITE_USER();
-  CREATE VIEW USER_INDEXES AS
-    SELECT ix.NAME AS INDEX_NAME, s.NAME AS TABLE_NAME, s.OWNER AS TABLE_OWNER,
-           'NORMAL' AS INDEX_TYPE, CASE p."unique" WHEN 1 THEN 'UNIQUE' ELSE 'NONUNIQUE' END AS UNIQUENESS,
-           'VALID' AS STATUS, 'N' AS GENERATED
-    FROM ORA_LITE_RELATIONS ix JOIN ORA_LITE_RELATIONS s ON s.PHYSICAL=ix.tbl_name
-    JOIN pragma_index_list(s.PHYSICAL) p ON p.name=ix.PHYSICAL
-    WHERE ix.type='index' AND p.origin='c' AND ix.OWNER=ORA_LITE_USER();
-  CREATE VIEW USER_IND_COLUMNS AS
-    SELECT ix.NAME INDEX_NAME, s.NAME TABLE_NAME, c.name COLUMN_NAME, c.seqno+1 COLUMN_POSITION,
-           CASE c."desc" WHEN 1 THEN 'DESC' ELSE 'ASC' END DESCEND, ORA_LITE_TYPE(t.type, 'size') COLUMN_LENGTH
-    FROM ORA_LITE_RELATIONS ix JOIN ORA_LITE_RELATIONS s ON s.PHYSICAL=ix.tbl_name
-    JOIN pragma_index_xinfo(ix.PHYSICAL) c JOIN pragma_table_info(s.PHYSICAL) t ON t.cid = c.cid
-    WHERE ix.type='index' AND ix.OWNER=ORA_LITE_USER() AND c."key";
   CREATE VIEW IF NOT EXISTS ORA_LITE_CONSTRAINT_INFO AS
     SELECT s.NAME TABLE_NAME, s.OWNER, s.PHYSICAL,
            json_extract(c.value, '$.name') AS CONSTRAINT_NAME,
@@ -869,7 +889,7 @@ const declarations = `
 `;
 
 export class Database {
-  constructor(path, { now = () => new Date(), bootstrap = 'APP' } = {}) {
+  constructor(path, { now = () => new Date(), bootstrap = 'APP', instance } = {}) {
     this.connection = new DatabaseSync(path, {
       enableForeignKeyConstraints: true,
       enableDoubleQuotedStringLiterals: false,
@@ -880,6 +900,7 @@ export class Database {
     try {
       this.connection.exec('PRAGMA journal_mode = DELETE; PRAGMA synchronous = FULL; PRAGMA temp_store = MEMORY; PRAGMA case_sensitive_like = ON');
       this.security = new Security(this.connection, bootstrap);
+      if (instance) this.security.instance = instance;
       this.synonyms = new Synonyms(this.connection, this.security);
       this.sequences = new Sequences(this.connection, this.security);
       this.connection.exec(programDefinition + materializedDefinition + triggerDefinition + commentsDefinition);
@@ -887,13 +908,13 @@ export class Database {
       this.connection.aggregate('ORA_LITE_SUM', decimalAggregate(false));
       this.connection.aggregate('ORA_LITE_AVG', decimalAggregate(true));
       const version = this.connection.prepare('PRAGMA user_version').get().user_version;
-      if (version < 12) {
+      if (version < 15) {
         const views = new Set(this.connection.prepare("SELECT name FROM main.sqlite_schema WHERE type = 'view'")
           .all().map(view => view.name));
         const reset = ['ORA_LITE_RELATIONS', 'ORA_LITE_CONSTRAINT_INFO', ...physicalDictionary].reverse().filter(name => views.has(name))
           .map(name => `DROP VIEW ${quoteName(name)};`).join(' ');
         this.security.atomic(() => {
-          this.connection.exec(reset + declarations + ' PRAGMA user_version=12;');
+          this.connection.exec(reset + declarations + ' PRAGMA user_version=15;');
           for (const privilege of [...(version < 7 ? synonymPrivileges : []), ...(version < 8 ? sequencePrivileges : []), ...(version < 9 ? programPrivileges : []),
             ...(version < 10 ? [...materializedPrivileges, ...triggerPrivileges] : []),
             ...(version < 11 ? ['ALTER SYSTEM', 'RESTRICTED SESSION'] : []), 'COMMENT ANY TABLE']) {
@@ -1018,10 +1039,17 @@ export class Database {
           SESSION_USER: this.session.sessionUser, CURRENT_USER: this.session.user,
           CURRENT_SCHEMA: this.session.schema, AUTHENTICATED_IDENTITY: this.session.authenticatedUser,
           ISDBA: this.session.sysdba ? 'TRUE' : 'FALSE', DB_NAME: 'ORCL', SERVICE_NAME: this.session.service,
-          SID: String(this.session.id), CLIENT_INFO: this.session.clientInfo,
+          SID: String(this.session.id), SESSIONID: String(this.session.id), CLIENT_INFO: this.session.clientInfo,
           MODULE: this.session.module, ACTION: this.session.action
         })[String(parameter).toUpperCase()] ?? null;
       },
+      SESSION_ID: () => BigInt(this.session.id),
+      USERENV: parameter => ({
+        SESSIONID: BigInt(this.session.id), SID: BigInt(this.session.id),
+        ISDBA: this.session.sysdba ? 'TRUE' : 'FALSE',
+        LANG: 'US', LANGUAGE: 'AMERICAN_AMERICA.AL32UTF8',
+        CLIENT_INFO: this.session.clientInfo
+      })[String(parameter).toUpperCase()] ?? null,
       TO_NUMBER: value => value === null ? null : numberLiteral(value),
       NUMBER_LITERAL: numberLiteral,
       SCALAR_TOO_MANY_ROWS: () => fail(1427),
@@ -1254,6 +1282,24 @@ class Session {
       const command = programCommand(tokens, sql);
       if (command?.verb === 'CALL') return this.runProgram(command, tokens, binds, options);
       if (command) return this.changeProgram(command, binds, options.parseOnly);
+      // SQL*Plus initializes its module through an input bind.
+      if (keyword(tokens[0], 'BEGIN') && binds.length) {
+        const body = splitTopLevel(tokens.slice(1, -2), ';').slice(0, -1);
+        const applicationOnly = body.length && body.every(statement =>
+          keyword(statement[0], 'DBMS_APPLICATION_INFO') ||
+          keyword(statement[0], 'SYS') && keyword(statement[2], 'DBMS_APPLICATION_INFO'));
+        if (applicationOnly) {
+          const names = [...new Set(tokens.filter(token => token.kind === 'bind').map(token => token.value))];
+          if (names.length !== binds.length) fail(1008);
+          const expanded = tokens.map(token => {
+            if (token.kind !== 'bind') return token;
+            const value = binds[names.indexOf(token.value)];
+            if (value !== null && typeof value !== 'string') fail(6550);
+            return { ...token, kind: value === null ? 'word' : 'string', value: value ?? 'NULL' };
+          });
+          if (this.isSimpleBlock(expanded)) return this.block(expanded, [], options);
+        }
+      }
       if (keyword(tokens[0], 'BEGIN') && this.isSimpleBlock(tokens)) return this.block(tokens, binds, options);
       if (keyword(tokens[0], 'BEGIN') || keyword(tokens[0], 'DECLARE')) {
         return this.runProgram(anonymousProgram(tokens), tokens, binds, options);
@@ -1270,6 +1316,19 @@ class Session {
       const bindCount = tokens.filter(token => token.kind === 'bind').length;
       if (bindCount !== binds.length || binds.length > 256) fail(1008);
       const values = binds.map(value => value === '' || value === undefined ? null : value);
+      if (keyword(tokens[0], 'ANALYZE') && keyword(tokens[1], 'TABLE')) {
+        const target = this.resolve(tokens, 2, { follow: true });
+        if (tokens.length !== target.end + 2 || !keyword(tokens[target.end], 'COMPUTE')
+            || !keyword(tokens[target.end + 1], 'STATISTICS')) fail(900);
+        if (target.type !== 'table') fail(942);
+        if (target.owner !== this.user && !this.permissions.system.has('ANALYZE ANY')) fail(1031);
+        if (!options.parseOnly) {
+          this.assertWritable();
+          this.commit();
+          this.connection.exec('ANALYZE ' + quoteName(target.unquoted));
+        }
+        return noResult(0);
+      }
       const mode = transactionMode(tokens);
       if (mode) return this.setTransaction(mode, options.parseOnly);
       if (keyword(tokens[0], 'ALTER') && keyword(tokens[1], 'SESSION')) return this.alterSession(tokens, options);
@@ -2232,6 +2291,10 @@ class Session {
     } else if (keyword(parameter, 'NLS_TIMESTAMP_TZ_FORMAT') && value.kind === 'string') {
       if (!supportsTimestampMask(value.value)) fail(1821, 'date format not recognized');
       if (!parseOnly) this.timestampTzFormat = value.value;
+    } else if (keyword(parameter, 'PLSQL_OPTIMIZE_LEVEL') && value.kind === 'number' && /^[0-3]$/.test(value.value)) {
+      if (!parseOnly) this.plsqlOptimizeLevel = Number(value.value);
+    } else if (keyword(parameter, 'PLSQL_CODE_TYPE') && (keyword(value, 'INTERPRETED') || value.kind === 'string' && value.value.toUpperCase() === 'INTERPRETED')) {
+      if (!parseOnly) this.plsqlCodeType = 'INTERPRETED';
     } else fail(2248, 'invalid option for ALTER SESSION');
     return noResult(0);
   }
@@ -2351,15 +2414,28 @@ class Session {
     });
   }
 
+  packageMember(package_,name) {
+    if(package_?.KIND!=='PACKAGE')return null;
+    const members=JSON.parse(package_.PLAN).spec.declarations.filter(d=>d.kind==='routine'&&d.name===name);
+    if(!members.length)return null;
+    const routines=members.map(member=>({...package_,NAME:package_.NAME+'.'+name,KIND:member.routineKind,PLAN:JSON.stringify(member.plan),package:package_,member:name}));
+    if(routines.length>1)routines[0].overloads=routines.slice(1);
+    return routines[0];
+  }
+
   program(owner, name) {
+    if(name.includes('.')){const [packageName,member]=name.split('.');return this.packageMember(this.program(owner,packageName),member);}
     return this.security.get('SELECT * FROM ORA_LITE_PROGRAMS WHERE OWNER=? AND NAME=?', owner, name);
   }
 
   findProgram(owner, name) {
-    return this.lookupRelation(owner ?? this.schema, name, owner === null, false, true)?.program ?? null;
+    const found=this.lookupRelation(owner ?? this.schema, name, owner === null, false, true)?.program;
+    if(found)return found;
+    return owner ? this.packageMember(this.findProgram(null,owner),name) : null;
   }
 
   canExecuteProgram(owner, name) {
+    name=name.split('.')[0];
     const context = this.permissions;
     return (owner !== 'SYS' && context.system.has('EXECUTE ANY PROCEDURE'))
       || this.security.allowed(context, owner, name, 'EXECUTE');
@@ -2367,10 +2443,23 @@ class Session {
 
   changeProgram(command, binds, parseOnly) {
     if (binds.length) fail(1008);
-    const { verb, kind, authid, replace, reference, source, plan } = command;
+    let { verb, kind, authid, replace, reference, source, plan } = command;
     const owner = reference.owner ?? this.schema;
     const { name } = reference;
     const current = this.directObject(owner, name);
+    if(kind==='PACKAGE'&&verb==='CREATE') {
+      if(command.body){
+        if(current?.program?.KIND!=='PACKAGE')fail(4043);
+        const prior=JSON.parse(current.program.PLAN);
+        if(prior.body&&!replace)fail(955);
+        for(const declaration of prior.spec.declarations.filter(d=>d.kind==='routine')){
+          const shape=p=>JSON.stringify({parameters:p.parameters.map(({name,mode,type})=>({name,mode,type})),result:p.result});
+          const implementation=plan.declarations.find(d=>d.kind==='routine'&&d.name===declaration.name&&d.plan.block&&shape(d.plan)===shape(declaration.plan));
+          if(!implementation)fail(6550,'package body does not match specification');
+        }
+        plan={...prior,body:plan,bodySource:source};source=JSON.parse(current.program.SOURCE);authid=current.program.AUTHID;replace=true;
+      } else plan={spec:plan,body:null,bodySource:null};
+    }
     if (verb === 'CREATE') {
       if (owner === 'SYS' && !this.permissions.sysdba) fail(1031);
       if (owner !== this.user) this.security.require(this.permissions, 'CREATE ANY PROCEDURE');
@@ -2388,6 +2477,9 @@ class Session {
         this.security.run(`INSERT INTO ORA_LITE_PROGRAMS VALUES (?,?,?,?,?,?)
           ON CONFLICT(OWNER,NAME) DO UPDATE SET AUTHID=excluded.AUTHID, SOURCE=excluded.SOURCE, PLAN=excluded.PLAN`,
         owner, name, kind, authid, JSON.stringify(source), JSON.stringify(plan));
+      } else if (verb === 'DROP' && kind==='PACKAGE' && command.body) {
+        const plan=JSON.parse(current.program.PLAN);plan.body=null;plan.bodySource=null;
+        this.security.run('UPDATE ORA_LITE_PROGRAMS SET PLAN=? WHERE OWNER=? AND NAME=?',JSON.stringify(plan),owner,name);
       } else if (verb === 'DROP') {
         this.security.atomic(() => {
           this.security.run('DELETE FROM ORA_LITE_PROGRAMS WHERE OWNER=? AND NAME=?', owner, name);
@@ -2417,7 +2509,8 @@ class Session {
       const token = tokens[index];
       const previous = tokens[index - 1];
       const qualified = symbol(tokens[index + 1], '.') && identifier(tokens[index + 2]);
-      const nameIndex = qualified ? index + 2 : index;
+      const packageQualified=qualified&&symbol(tokens[index+3],'.')&&identifier(tokens[index+4]);
+      const nameIndex = packageQualified?index+4:qualified ? index + 2 : index;
       if (!identifier(token) || ctes.has(token.offset) || symbol(previous, '.')
           || ['INTO', 'UPDATE', 'JOIN', 'FROM', 'AS'].some(word => keyword(previous, word))
           || !symbol(tokens[nameIndex + 1], '(')) {
@@ -2425,7 +2518,7 @@ class Session {
         continue;
       }
       const name = tokens[nameIndex].value;
-      const routine = this.findProgram(qualified ? token.value : null, name);
+      const routine = packageQualified?this.packageMember(this.program(token.value,tokens[index+2].value),name):this.findProgram(qualified ? token.value : null, name);
       if (routine?.KIND !== 'FUNCTION') {
         out.push(token);
         continue;
@@ -2438,8 +2531,9 @@ class Session {
         if (symbol(tokens[close], ')') && --depth === 0) break;
       }
       if (depth) fail(907);
-      const args = programArguments(tokens.slice(nameIndex + 2, close)).map(({ name }) => name);
-      const resultType = programResultType(routine, args);
+      const actual=programArguments(tokens.slice(nameIndex + 2, close));
+      const args = actual.map(({ name }) => name);
+      const resultType = programResultType(routine, args, actual);
       const type = ['BINARY_INTEGER', 'PLS_INTEGER'].includes(resultType.name) ? 'NUMBER' : resultType.name;
       const metadata = type === 'RAW' ? { type: 23, size: 2000 } :
         ['VARCHAR', 'VARCHAR2'].includes(type) ? { type: 1, size: 4000 } : typeInfo(type);
@@ -2594,6 +2688,42 @@ class Session {
     }
   }
 
+  programColumnType(column) {
+    if (column.type===2) return {name:'NUMBER',limits:column.precision ? [column.precision,column.scale??0] : []};
+    if (column.type===12) return {name:'DATE'};
+    if (column.type===23) return {name:'RAW',limits:[column.size]};
+    if ([180,181,231].includes(column.type)) return {name:{180:'TIMESTAMP',181:'TIMESTAMPTZ',231:'TIMESTAMPLTZ'}[column.type],limits:[column.scale??6]};
+    if ([112,113].includes(column.type)) return {name:column.type===113?'BLOB':'CLOB'};
+    return {name:'VARCHAR2',limits:[column.size||32767]};
+  }
+
+  programAnchorType(type, frame) {
+    const local=frame.find(type.path[0]);
+    if(type.row&&local?.type.name==='CURSOR') {
+      const cursor=local.value,scope=Object.create(frame);scope.find=name=>cursor.declaration.parameters.find(p=>p.name===name)?{type:cursor.declaration.parameters.find(p=>p.name===name).type,value:null}:frame.find(name);
+      const runtime=this.programRuntime??new ProgramRuntime(this,new Map());
+      const {sql,values}=runtime.bind(cursor.declaration.query,scope,this.programColumns(cursor.declaration.query));
+      const columns=this.query(sql,values,{parseOnly:true}).columns;
+      return {name:'RECORD',fields:columns.map(column=>({name:column.name,type:this.programColumnType(column)}))};
+    }
+    if(type.path.length===2&&!type.row&&local?.type.name==='RECORD'){
+      const field=local.value.get(type.path[1]);if(!field)fail(6550);return {...field.type,notNull:false};
+    }
+    if (type.path.length===1 && !type.row) {
+      const local=frame.find(type.path[0]);if(!local)fail(6550);return {...local.type,notNull:false};
+    }
+    const path=[...type.path];const field=type.row?null:path.pop();
+    const target=this.resolve(tokenize(path.map(quoteName).join('.')),0,{follow:true});
+    if(!target||!['table','view'].includes(target.type))fail(6550);
+    const columns=this.query(tokenize('select * from '+path.map(quoteName).join('.')+' where 1=0'),[],{parseOnly:true}).columns;
+    if(type.row)return {name:'RECORD',fields:columns.map(column=>({name:column.name,type:this.programColumnType(column)}))};
+    const column=columns.find(column=>column.name===field);if(!column)fail(6550);return this.programColumnType(column);
+  }
+
+  programQuery(tokens,args) {
+    return this.query(tokens,args,{rawRows:true});
+  }
+
   programSelect(tokens, args) {
     try {
       if (queryLock(tokens)) this.programSavepoint?.();
@@ -2603,7 +2733,7 @@ class Session {
     }
   }
 
-  runProgram(plan, tokens, binds, { parseOnly, autocommit }) {
+  runProgram(plan, tokens, binds, { parseOnly, autocommit, returnBinds }) {
     const call = plan.verb === 'CALL';
     const names = tokens.filter(token => token.kind === 'bind').map(token => token.value);
     // SQL CALL binds by occurrence. Anonymous PL/SQL resolves duplicate placeholders by name.
@@ -2618,6 +2748,7 @@ class Session {
     const values = new Map(bindingNames.map((name, index) => [name, binds[index] === '' ? null : binds[index]]));
     const runtime = new ProgramRuntime(this, values);
     if (parseOnly) return noResult(0);
+    const previous={programSavepoint:this.programSavepoint,programTransaction:this.programTransaction,programRuntime:this.programRuntime};
     let existed = this.inTransaction;
     let started = false;
     this.programSavepoint = () => {
@@ -2627,7 +2758,8 @@ class Session {
       started = true;
     };
     this.programTransaction = command => {
-      if (command === 'COMMIT') this.commit();
+      if(previous.programTransaction)previous.programTransaction(command);
+      else if (command === 'COMMIT') this.commit();
       else this.rollback();
       started = false;
       existed = false;
@@ -2643,15 +2775,14 @@ class Session {
       }
       throw error;
     } finally {
-      this.programSavepoint = undefined;
-      this.programTransaction = undefined;
-      this.programRuntime = undefined;
+      Object.assign(this,previous);
     }
     if (started) {
       this.connection.exec('RELEASE ORA_LITE_PROGRAM_STATEMENT');
       if (autocommit) this.commit();
     }
-    return noResult(0);
+    return returnBinds && runtime.writtenBindings.size
+      ? { ...noResult(0), outBinds: bindingNames.map(name => values.get(name)) } : noResult(0);
   }
 
   isSimpleBlock(tokens) {
